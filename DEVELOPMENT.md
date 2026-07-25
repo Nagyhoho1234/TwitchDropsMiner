@@ -170,11 +170,30 @@ UI strings, a Hungarian/native linguistic review — that's the workflow used th
 2. Add a `CHANGELOG.md` section.
 3. Commit (author identity **must** be `Nagyhoho1234 <Nagyhoho1234@users.noreply.github.com>` —
    never the global git identity).
-4. Rebuild the exe, smoke-test it.
-5. `git push fork master` then
-   `gh release create v16-fork.7 --repo Nagyhoho1234/TwitchDropsMiner --title ... --notes ... "dist/Twitch Drops Miner (by DevilXD).exe"`
-6. fork.2+ users get the in-app update notification automatically (that's what `FORK_VERSION`
+4. Rebuild the Windows exe locally, smoke-test it.
+5. `git push fork master`.
+6. Trigger CI for this commit and wait for it to finish (as of 2026-07-25, push-triggered runs
+   were unconfirmed — use `gh workflow run Build --repo Nagyhoho1234/TwitchDropsMiner --ref
+   master` if a run doesn't start on its own). This builds Windows/macOS/Linux
+   (PyInstaller+AppImage, x86_64+aarch64) and refreshes the rolling `dev-build` pre-release with
+   all of them — confirm its `headSha` matches the release commit (`gh run view <id> --json
+   headSha`) before using its assets.
+7. `gh release create v16-fork.7 --repo Nagyhoho1234/TwitchDropsMiner --title ... --notes ...
+   "dist/Twitch Drops Miner (by DevilXD).exe"` — Windows asset only at this point.
+8. **Pull the other 5 platform builds over from `dev-build`** so the versioned release has full
+   platform coverage, not just Windows:
+   ```
+   gh release download dev-build --repo Nagyhoho1234/TwitchDropsMiner -D <tmpdir> \
+     -p "Twitch.Drops.Miner.MacOS.zip" \
+     -p "Twitch.Drops.Miner.Linux.AppImage-x86_64.zip" -p "Twitch.Drops.Miner.Linux.AppImage-aarch64.zip" \
+     -p "Twitch.Drops.Miner.Linux.PyInstaller-x86_64.zip" -p "Twitch.Drops.Miner.Linux.PyInstaller-aarch64.zip"
+   gh release upload v16-fork.7 --repo Nagyhoho1234/TwitchDropsMiner <tmpdir>/*.zip
+   ```
+9. fork.2+ users get the in-app update notification automatically (that's what `FORK_VERSION`
    drives), so bumping it matters.
+
+**v16-fork.8 note:** shipped Windows-only initially, macOS/Linux added after the fact from
+`dev-build` once the gap was noticed — do steps 6–8 up front for every release from now on.
 
 ---
 
