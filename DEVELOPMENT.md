@@ -205,6 +205,7 @@ UI strings, a Hungarian/native linguistic review — that's the workflow used th
 | v16-fork.5 | All fork features localized in all 21 languages (`#` = unreviewed) |
 | v16-fork.6 | Bounded transport rotation (detectability hardening) |
 | v16-fork.7 | `GameDirectory` GQL persisted-query hash update (matches upstream `7f09d3a`) |
+| v16-fork.8 | Wayland/Linux UI-freeze fix (cherry-picked `3aec843`, validated on WSL2/WSLg); native Polish/Chinese `invalidate`-button translations |
 
 ## 10. Upstream engagement (relationship: track master, prefer upstream fixes, MIT)
 

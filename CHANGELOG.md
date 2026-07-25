@@ -4,6 +4,33 @@ This fork tracks [DevilXD/TwitchDropsMiner](https://github.com/DevilXD/TwitchDro
 master, with the changes below applied on top. If upstream ships its own fix for an issue
 listed here, prefer upstream's version.
 
+## v16-fork.8 — 2026-07-25
+
+### Fixed
+- **Wayland/Linux UI freeze during maintenance reloads**, cherry-picked from
+  upstream (`3aec843`). The Tk poll loop now drains events non-blockingly
+  (`dooneevent`/`TKINTER_DONT_WAIT`) instead of calling `update()`, and
+  `XMODIFIERS=@im=none` is set on Linux to stop X11 Input Method registration
+  from locking up under XWayland/Mutter. No effect on Windows/macOS.
+- **Polish and Chinese (Simplified/Traditional) `invalidate`-button strings**
+  upgraded from our machine-translated placeholders to native-speaker
+  translations from upstream (`866663c`, `c233d5a`); `#` unreviewed-markers
+  removed for these three.
+
+### Remark — Linux portability
+This fork was audited end-to-end for Linux portability: every Windows-only
+API (`win32api`/`winreg`/`msvcrt`/DWM calls) is already gated behind
+`sys.platform == "win32"` with working Linux equivalents in place (`.desktop`
+autostart, `fcntl` locking, AyatanaAppIndicator3 tray icon, `fcntl`/
+`add_signal_handler`), `requirements.txt` correctly marks `pywin32` /
+`PyGObject` by platform, and upstream CI already produces both AppImage and
+PyInstaller Linux builds. The Wayland fix above was the one confirmed gap and
+is now closed. It was validated directly on WSL2 (Ubuntu, WSLg/Wayland):
+built a fresh venv, launched the GUI under a real Wayland display, and
+confirmed it starts, logs in, and runs without freezing or pegging CPU, with
+a clean shutdown on `SIGTERM`. No further portability work is currently
+outstanding.
+
 ## v16-fork.7 — 2026-07-21
 
 ### Fixed
