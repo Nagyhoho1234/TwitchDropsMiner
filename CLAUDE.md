@@ -28,6 +28,11 @@ file only covers what a session needs before it even opens that doc.
 - Release flow (bump `FORK_VERSION` in `version.py`, changelog entry, commit, rebuild, verify,
   `git push fork master`, `gh release create`) is documented in DEVELOPMENT.md §7 — follow it,
   don't improvise a different process.
+- **A release isn't done until it has all 6 platform builds** (Windows, macOS, Linux
+  PyInstaller+AppImage × x86_64/aarch64), not just the Windows exe built locally. v16-fork.8
+  shipped Windows-only at first and had to be patched after the fact — trigger/confirm CI (§7
+  step 6) and pull the rest over from the `dev-build` pre-release (§7 step 8) as part of every
+  release, not as an afterthought.
 - Never commit secrets: `dist/cookies.jar`, `dist/settings.json`, `env310/`, `env314/`, `dist/`
   are git-ignored local-only — keep it that way.
 
