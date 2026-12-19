@@ -91,7 +91,7 @@ class WebhookNotifier:
     async def _on_mining_stalled(self, minutes: int, transport: str) -> None:
         await self.send(
             f"⚠️ Miner stalled: Twitch has not counted watch time for {minutes} minutes "
-            f"(method: {transport}). Trying another method — check on me if this repeats."
+            f"(method: {transport}). Mining may not be earning drops; awaiting confirmed recovery."
         )
 
     async def _on_transport_rotated(self, old: str, new: str) -> None:

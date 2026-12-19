@@ -35,6 +35,8 @@ default_database: Hashes = {}
 
 class ImageCache:
     LIFETIME = timedelta(days=7)
+    # Largest GUI artwork is 108x144; source files need no larger than this envelope.
+    MAX_IMAGE_SIZE = (144, 144)
 
     def __init__(self, manager: GUIManager) -> None:
         self._root = manager._root
@@ -48,7 +50,6 @@ class ImageCache:
             # then reinitialize the image cache anew
             cleanup = True
             self._hashes = default_database.copy()
-        self._images: dict[ImageHash, Image] = {}
         self._photos: dict[tuple[ImageHash, ImageSize], PhotoImage] = {}
         self._lock = asyncio.Lock()
         self._altered: bool = False
@@ -92,51 +93,68 @@ class ImageCache:
         bits = ''.join('1' if px >= avg_pixel else '0' for px in pixel_data)
         return ImageHash(f"{int(bits, 2):x}.png")
 
+    def release_memory(self) -> None:
+        # Call only after destroying the inventory labels that use these photos.
+        self._photos.clear()
+
     async def get(self, url: URLType, size: ImageSize | None = None) -> PhotoImage:
         async with self._lock:
             image: Image | None = None
-            if url in self._hashes:
-                img_hash = self._hashes[url]["hash"]
-                self._hashes[url]["expires"] = self._new_expires()
-                if img_hash in self._images:
-                    image = self._images[img_hash]
-                else:
-                    try:
-                        loaded = Image_module.open(CACHE_PATH / img_hash)
-                        loaded.load()  # force full decode so broken data is caught here
-                        self._images[img_hash] = image = loaded
-                    except (FileNotFoundError, Image_module.UnidentifiedImageError, OSError):
-                        pass
-            if image is None:
+            entry = self._hashes.get(url)
+            if entry is not None:
+                img_hash = entry["hash"]
+                entry["expires"] = self._new_expires()
+                self._altered = True
+                if size is not None and (img_hash, size) in self._photos:
+                    return self._photos[(img_hash, size)]
                 try:
-                    async with self._twitch.request("GET", url) as response:
-                        if response.status != 404:
-                            image = Image_module.open(io.BytesIO(await response.read()))
-                except Exception:
-                    pass
-                if image is None:
-                    # use a blank white image as a fallback
-                    image = Image_module.new("RGB", (10, 10), (255, 255, 255))
-                img_hash = self._hash(image)
-                self._images[img_hash] = image
-                image.save(CACHE_PATH / img_hash)
-                self._hashes[url] = {
-                    "hash": img_hash,
-                    "expires": self._new_expires()
-                }
-        # NOTE: If self._hashes ever stops being updated in both above if cases,
-        # this will need to be moved
-        self._altered = True
-        if size is None:
-            size = image.size
-        photo_key = (img_hash, size)
-        if photo_key in self._photos:
-            return self._photos[photo_key]
-        if image.size != size:
+                    with Image_module.open(CACHE_PATH / img_hash) as original:
+                        original_size = original.size
+                        original.thumbnail(self.MAX_IMAGE_SIZE, Image_module.Resampling.LANCZOS)
+                        image = original.convert("RGBA")
+                    # Migrate a previously cached full-resolution image when it is used.
+                    if original_size != image.size:
+                        image.save(CACHE_PATH / img_hash)
+                except (FileNotFoundError, Image_module.UnidentifiedImageError, OSError):
+                    if image is not None:
+                        image.close()
+                    image = None
             try:
-                image = image.resize(size, Image_module.Resampling.LANCZOS)
-            except OSError:
-                # broken image data surfaced during resize; fall back to blank placeholder
-                image = Image_module.new("RGB", size, (255, 255, 255))
-        self._photos[photo_key] = photo = PhotoImage(master=self._root, image=image)
-        return photo
+                if image is None:
+                    try:
+                        async with self._twitch.request("GET", url) as response:
+                            if response.status != 404:
+                                with io.BytesIO(await response.read()) as stream:
+                                    with Image_module.open(stream) as original:
+                                        original.thumbnail(
+                                            self.MAX_IMAGE_SIZE, Image_module.Resampling.LANCZOS
+                                        )
+                                        image = original.convert("RGBA")
+                    except Exception:
+                        if image is not None:
+                            image.close()
+                        image = None
+                    if image is None:
+                        image = Image_module.new("RGBA", (10, 10), (255, 255, 255, 255))
+                    img_hash = self._hash(image)
+                    image.save(CACHE_PATH / img_hash)
+                    self._hashes[url] = {
+                        "hash": img_hash,
+                        "expires": self._new_expires(),
+                    }
+                    self._altered = True
+                size = size or image.size
+                photo_key = (img_hash, size)
+                if photo_key in self._photos:
+                    return self._photos[photo_key]
+                if image.size == size:
+                    photo = PhotoImage(master=self._root, image=image)
+                else:
+                    with image.resize(size, Image_module.Resampling.LANCZOS) as thumbnail:
+                        photo = PhotoImage(master=self._root, image=thumbnail)
+                self._photos[photo_key] = photo
+                return photo
+            finally:
+                # Only the small Tk display image survives; no decoded originals are retained.
+                if image is not None:
+                    image.close()

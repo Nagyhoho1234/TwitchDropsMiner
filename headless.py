@@ -430,9 +430,11 @@ class HeadlessGUIManager:
         # register logging handler
         self._handler = _ConsoleOutputHandler(self)
         self._handler.setFormatter(OUTPUT_FORMATTER)
+        self._handler.setLevel(self._twitch.settings.logging_level)
+        self._handler.addFilter(lambda record: not getattr(record, "output_only", False))
         logger = logging.getLogger("TwitchDrops")
         logger.addHandler(self._handler)
-        if (logging_level := logger.getEffectiveLevel()) < logging.ERROR:
+        if (logging_level := self._twitch.settings.logging_level) < logging.ERROR:
             self.print(f"Logging level: {logging.getLevelName(logging_level)}")
 
     @property
@@ -510,6 +512,10 @@ class HeadlessGUIManager:
     # C0/C1 control characters except tab and newline - remote-sourced names (campaigns,
     # games, drops) must not be able to inject ANSI/OSC escapes into the operator's terminal
     _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+    def set_mining_warning(self, message: str | None) -> None:
+        # Console notices are already printed by Twitch; retain the active status here.
+        self._mining_warning = message
 
     def print(self, message: str):
         # print to the console, mirroring the GUI output format

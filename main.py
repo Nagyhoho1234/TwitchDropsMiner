@@ -12,10 +12,16 @@ if __name__ == "__main__":
     import signal
     import asyncio
     import logging
+    import platform
+    from datetime import datetime
+    from logging.handlers import RotatingFileHandler
     import argparse
     import warnings
     import traceback
     from typing import NoReturn, TYPE_CHECKING
+
+    from auto_update import handle_update_command, launch_update
+    handle_update_command()
 
     # NOTE: tkinter must not be imported in headless mode - servers usually don't have it
     # available at all. The flag has to be peeked at before the parser is even constructed,
@@ -31,7 +37,8 @@ if __name__ == "__main__":
     from translate import _
     from twitch import Twitch
     from settings import Settings
-    from version import __version__
+    from update_check import update_check_loop
+    from version import __version__, FORK_VERSION
     from exceptions import CaptchaRequired
     from utils import lock_file, resource_path, set_root_icon
     from constants import LOGGING_LEVELS, SELF_PATH, FILE_FORMATTER, LOG_PATH, LOCK_PATH
@@ -125,8 +132,16 @@ if __name__ == "__main__":
         )
     parser.add_argument("--version", action="version", version=f"v{__version__}")
     parser.add_argument("-v", dest="_verbose", action="count", default=0)
-    parser.add_argument("--tray", action="store_true")
-    parser.add_argument("--log", action="store_true")
+    visibility = parser.add_mutually_exclusive_group()
+    visibility.add_argument("--tray", dest="tray", action="store_true", default=True,
+                            help="start in the system tray (default)")
+    visibility.add_argument("--window", dest="tray", action="store_false",
+                            help="show the main window on startup")
+    log_options = parser.add_mutually_exclusive_group()
+    log_options.add_argument("--log", dest="log", action="store_true", default=True,
+                             help="save a timestamped session log (default)")
+    log_options.add_argument("--no-log", dest="log", action="store_false",
+                             help="disable session log files")
     parser.add_argument("--dump", action="store_true")
     parser.add_argument(
         "--headless", action="store_true", help="run without any GUI (console output only)"
@@ -167,23 +182,44 @@ if __name__ == "__main__":
             # this language doesn't exist - stick to English
             pass
 
-        # handle logging stuff
+        # Keep file diagnostics at INFO by default without flooding the GUI.
         if settings.logging_level > logging.DEBUG:
-            # redirect the root logger into a NullHandler, effectively ignoring all logging calls
-            # that aren't ours. This always runs, unless the main logging level is DEBUG or lower.
             logging.getLogger().addHandler(logging.NullHandler())
         logger = logging.getLogger("TwitchDrops")
-        logger.setLevel(settings.logging_level)
+        logger.setLevel(min(settings.logging_level, logging.INFO))
         if settings.log:
-            handler = logging.FileHandler(LOG_PATH, encoding="utf8")
+            LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+            handler = RotatingFileHandler(
+                LOG_PATH, maxBytes=5 * 1024 * 1024, backupCount=5, encoding="utf8",
+            )
             handler.setFormatter(FILE_FORMATTER)
             logger.addHandler(handler)
         logging.getLogger("TwitchDrops.gql").setLevel(settings.debug_gql)
         logging.getLogger("TwitchDrops.websocket").setLevel(settings.debug_ws)
+        logger.info(
+            "Session started: version=%s upstream=%s Python=%s platform=%s pid=%s "
+            "headless=%s tray=%s timezone=%s",
+            FORK_VERSION, __version__, platform.python_version(), sys.platform,
+            os.getpid(), settings.headless, settings.tray,
+            datetime.now().astimezone().strftime("%z"),
+        )
 
         exit_status = 0
         client = Twitch(settings)
+        if settings.log:
+            client.print(_("gui", "logging", "session_file").format(path=LOG_PATH))
+        # Keep updates available across reloads, login failures and a terminated miner.
+        update_task = asyncio.create_task(update_check_loop(client))
         loop = asyncio.get_running_loop()
+
+        def log_async_error(_loop, context) -> None:
+            exc = context.get("exception")
+            logger.error(
+                "Async task failure: %s", context.get("message", "Unknown error"),
+                exc_info=(type(exc), exc, exc.__traceback__) if exc is not None else None,
+            )
+
+        loop.set_exception_handler(log_async_error)
         if sys.platform == "linux":
             loop.add_signal_handler(signal.SIGINT, lambda *_: client.gui.close())
             loop.add_signal_handler(signal.SIGTERM, lambda *_: client.gui.close())
@@ -197,10 +233,12 @@ if __name__ == "__main__":
         try:
             await client.run()
         except CaptchaRequired:
+            logger.error("Mining stopped: interactive login/CAPTCHA required")
             exit_status = 1
             client.prevent_close()
             client.print(_("error", "captcha"))
         except Exception:
+            logger.exception("Mining stopped with a fatal error")
             exit_status = 1
             client.prevent_close()
             client.print("Fatal error encountered:\n")
@@ -226,12 +264,23 @@ if __name__ == "__main__":
                 # the console output persists on its own, so just request the closure
                 client.gui.close()
         await client.gui.wait_until_closed()
+        update_task.cancel()
+        await asyncio.gather(update_task, return_exceptions=True)
         # save the application state
         # NOTE: we have to do it after wait_until_closed,
         # because the user can alter some settings between app termination and closing the window
         client.save(force=True)
+        if client.pending_update is not None:
+            try:
+                launch_update(client.pending_update)
+            except Exception:
+                logger.exception("Could not launch update installer")
+                client.print(_("gui", "update", "failed"))
+                exit_status = 1
         client.gui.stop()
         client.gui.close_window()
+        logger.info("Session ended: exit_status=%s update_pending=%s",
+                    exit_status, client.pending_update is not None)
         sys.exit(exit_status)
 
     try:
@@ -242,5 +291,9 @@ if __name__ == "__main__":
             sys.exit(3)
 
         asyncio.run(main())
+    except Exception:
+        logging.getLogger("TwitchDrops").exception("Application startup/shutdown failure")
+        raise
     finally:
         file.close()
+        logging.shutdown()

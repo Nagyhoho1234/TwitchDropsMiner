@@ -733,10 +733,8 @@ class CampaignProgress:
             self._verification_var.set(
                 _("gui", "progress", "unverified").format(minutes=unconfirmed_minutes)
             )
-        else:
-            # not confirmed this cycle, but no dead minutes accumulated yet either
-            self._verification_label.config(style="TLabel")
-            self._verification_var.set("")
+        # A playlist cycle without a new confirmation is not a status change.
+        # Keep the last indicator until an unconfirmed minute or clear_verification().
         self._transport_var.set(_("gui", "progress", "transport").format(transport=transport))
 
     def clear_verification(self):
@@ -856,8 +854,16 @@ class ConsoleOutput:
         frame.grid(column=0, row=3, columnspan=3, sticky="nsew", padx=2)
         # tell master frame that the containing row can expand
         master.rowconfigure(3, weight=1)
-        frame.rowconfigure(0, weight=1)  # let the frame expand
+        frame.rowconfigure(1, weight=1)  # let the output text expand
         frame.columnconfigure(0, weight=1)
+        self._warning = ttk.Label(
+            frame, text="", style="yellow.TLabel", wraplength=600, justify="left"
+        )
+        self._warning.grid(column=0, row=0, columnspan=2, sticky="ew", pady=(2, 4))
+        self._warning.grid_remove()
+        frame.bind("<Configure>", lambda event: self._warning.configure(
+            wraplength=max(100, event.width - 12)
+        ))
         xscroll = ttk.Scrollbar(frame, orient="horizontal")
         yscroll = ttk.Scrollbar(frame, orient="vertical")
         self._text = tk.Text(
@@ -872,9 +878,17 @@ class ConsoleOutput:
         )
         xscroll.config(command=self._text.xview)
         yscroll.config(command=self._text.yview)
-        self._text.grid(column=0, row=0, sticky="nsew")
-        xscroll.grid(column=0, row=1, sticky="ew")
-        yscroll.grid(column=1, row=0, sticky="ns")
+        self._text.grid(column=0, row=1, sticky="nsew")
+        xscroll.grid(column=0, row=2, sticky="ew")
+        yscroll.grid(column=1, row=1, sticky="ns")
+
+    def set_warning(self, message: str | None) -> None:
+        # Kept outside the scrolling/capped text so an unresolved warning stays visible.
+        self._warning.configure(text=message or "")
+        if message:
+            self._warning.grid()
+        else:
+            self._warning.grid_remove()
 
     # cap the output pane to bound memory usage over multi-week runs
     MAX_LINES = 5000
@@ -1226,6 +1240,7 @@ class TrayIcon:
             self.icon.visible = True
         # remember the window geometry before hiding it, in case we quit from the tray later
         self._manager._save_window_geometry()
+        self._manager._set_minimized(True)
         self._manager._root.withdraw()
 
     def restore(self):
@@ -1233,6 +1248,7 @@ class TrayIcon:
             # self.stop()
             self.icon.visible = False
         self._manager._root.deiconify()
+        self._manager._set_minimized(False)
 
     def notify(
         self, message: str, title: str | None = None, duration: float = 10
@@ -1386,6 +1402,8 @@ class InventoryOverview:
         self._canvas.create_window(0, 0, anchor="nw", window=self._main_frame)
         self._campaigns: dict[DropsCampaign, CampaignDisplay] = {}
         self._drops: dict[str, ttk.Label] = {}
+        self._render_task: asyncio.Task[None] | None = None
+        self._render_tasks: set[asyncio.Task[None]] = set()
 
     def configure_theme(self, *, bg: str):
         # Canvas background needs manual control
@@ -1418,8 +1436,10 @@ class InventoryOverview:
 
     def _on_tab_switched(self, event: tk.Event[ttk.Notebook]) -> None:
         if self._manager.tabs.current_tab() == 1:
-            # refresh only if we're switching to the tab
+            # Render artwork only while this tab is actually visible.
             self.refresh()
+        else:
+            self.clear()
 
     def get_status(self, campaign: DropsCampaign) -> tuple[str, str]:
         if campaign.active:
@@ -1442,6 +1462,7 @@ class InventoryOverview:
         )
 
     def refresh(self):
+        self.resume()
         for campaign in self._campaigns:
             # status
             status_label = self._campaigns[campaign]["status"]
@@ -1466,7 +1487,41 @@ class InventoryOverview:
             scroll = self._canvas.yview_scroll
         scroll(delta, "units")
 
+    def resume(self) -> None:
+        if (
+            self._manager._minimized
+            or self._manager.close_requested
+            or self._manager.tabs.current_tab() != 1
+            or self._render_task is not None
+        ):
+            return
+        self._render_task = asyncio.create_task(self._render_inventory())
+        self._render_tasks.add(self._render_task)
+        self._render_task.add_done_callback(self._render_tasks.discard)
+
+    async def _render_inventory(self) -> None:
+        try:
+            for campaign in list(self._manager._twitch.inventory):
+                if (
+                    self._manager._minimized
+                    or self._manager.close_requested
+                    or self._manager.tabs.current_tab() != 1
+                ):
+                    break
+                if campaign not in self._campaigns:
+                    await self._render_campaign(campaign)
+                await asyncio.sleep(0)
+        except Exception:
+            logger.exception("Could not render inventory")
+        finally:
+            if self._render_task is asyncio.current_task():
+                self._render_task = None
+
     async def add_campaign(self, campaign: DropsCampaign) -> None:
+        # Inventory data already belongs to Twitch. Build its widgets only on demand.
+        self.resume()
+
+    async def _render_campaign(self, campaign: DropsCampaign) -> None:
         campaign_frame = ttk.Frame(self._main_frame, relief="ridge", borderwidth=1, padding=4)
         campaign_frame.grid(column=0, row=len(self._campaigns), sticky="nsew", pady=3)
         campaign_frame.rowconfigure(4, weight=1)
@@ -1574,11 +1629,18 @@ class InventoryOverview:
             self._update_visibility(campaign)
             self._canvas_update()
 
-    def clear(self) -> None:
+    def clear(self) -> list[asyncio.Task[None]]:
+        tasks = list(self._render_tasks)
+        for task in tasks:
+            task.cancel()
+        self._render_task = None
         for child in self._main_frame.winfo_children():
             child.destroy()
         self._drops.clear()
         self._campaigns.clear()
+        self._cache.release_memory()
+        self._canvas.configure(scrollregion=(0, 0, 0, 0))
+        return tasks
 
     def update_progress(self, drop: TimedDrop, label: ttk.Label) -> None:
         progress_text: str
@@ -1654,6 +1716,7 @@ class _SettingsVars(TypedDict):
     language: StringVar
     priority_mode: StringVar
     update_check: IntVar
+    auto_update: IntVar
     skip_unfinishable: IntVar
     tray_notifications: IntVar
     enable_badges_emotes: IntVar
@@ -1692,6 +1755,7 @@ class SettingsPanel:
             "dark_mode": IntVar(master, int(self._settings.dark_mode)),
             "priority_mode": StringVar(master, self.PRIORITY_MODES[priority_mode]),
             "update_check": IntVar(master, int(self._settings.update_check)),
+            "auto_update": IntVar(master, int(self._settings.auto_update)),
             "skip_unfinishable": IntVar(master, int(self._settings.skip_unfinishable)),
             "tray_notifications": IntVar(master, self._settings.tray_notifications),
             "enable_badges_emotes": IntVar(
@@ -1770,6 +1834,16 @@ class SettingsPanel:
                 self._settings,
                 "update_check",
                 bool(self._vars["update_check"].get()),
+            ),
+        ).grid(column=1, row=irow, sticky="w")
+        ttk.Label(
+            checkboxes_frame, text=_("gui", "settings", "general", "auto_update")
+        ).grid(column=0, row=(irow := irow + 1), sticky="e")
+        ttk.Checkbutton(
+            checkboxes_frame,
+            variable=self._vars["auto_update"],
+            command=lambda: setattr(
+                self._settings, "auto_update", bool(self._vars["auto_update"].get()),
             ),
         ).grid(column=1, row=irow, sticky="w")
         ttk.Label(
@@ -2033,6 +2107,8 @@ class SettingsPanel:
                 break
         if self._vars["tray"].get():
             flags.append("--tray")
+        else:
+            flags.append("--window")
         if not IS_PACKAGED:
             # non-packaged autostart has to be done through the venv path pythonw
             return f"\"{SCRIPTS_PATH / 'pythonw'!s}\" {self._get_self_path()} {' '.join(flags)}"
@@ -2396,6 +2472,7 @@ class WeeklyPicker:
         self._frame = master
         # campaign_id -> (checkbox var, campaign)
         self._rows: dict[str, tuple[IntVar, DropsCampaign]] = {}
+        self._selection: dict[str, bool] = {}
         bold = nametofont("TkDefaultFont").copy()
         bold.configure(weight="bold")
         self._bold = bold
@@ -2459,6 +2536,8 @@ class WeeklyPicker:
         # refresh whenever this tab becomes the visible one
         if self._manager.tabs._nb.select() == str(self._frame):
             self.refresh()
+        else:
+            self.release()
 
     def refetch(self) -> None:
         # Pull fresh data from Twitch: account-link status, progress, new/expired
@@ -2491,12 +2570,25 @@ class WeeklyPicker:
         result.sort(key=lambda c: not c.active)
         return result
 
-    def refresh(self) -> None:
-        # wipe old rows
+    def release(self) -> None:
+        # Keep checkbox choices, but discard hidden row widgets and campaign references.
+        self._selection.update(
+            {campaign_id: bool(var.get()) for campaign_id, (var, _c) in self._rows.items()}
+        )
         for child in self._list.winfo_children():
             child.destroy()
         self._rows.clear()
+        self._canvas.configure(scrollregion=(0, 0, 0, 0))
 
+    def refresh(self) -> None:
+        self.release()
+        if self._manager._minimized or self._manager.tabs.current_tab() != 2:
+            return
+        known_ids = {campaign.id for campaign in self._manager._twitch.inventory}
+        self._selection = {
+            campaign_id: selected for campaign_id, selected in self._selection.items()
+            if campaign_id in known_ids
+        }
         campaigns = self._week_campaigns()
         if not self._manager._twitch.inventory:
             ttk.Label(
@@ -2515,7 +2607,9 @@ class WeeklyPicker:
 
         now = datetime.now(timezone.utc)
         for i, c in enumerate(campaigns):
-            var = IntVar(self._list, int(c.game.name in self._settings.priority))
+            var = IntVar(self._list, int(
+                self._selection.get(c.id, c.game.name in self._settings.priority)
+            ))
             self._rows[c.id] = (var, c)
 
             row = ttk.Frame(self._list, relief="groove", borderwidth=1, padding=(6, 4))
@@ -2616,6 +2710,7 @@ class GUIManager:
         self._twitch: Twitch = twitch
         self._poll_task: asyncio.Task[NoReturn] | None = None
         self._close_requested = asyncio.Event()
+        self._minimized = bool(twitch.settings.tray and sys.platform != "darwin")
         self._root = root = Tk(className=WINDOW_TITLE)
         # withdraw immediately to prevent the window from flashing
         self._root.withdraw()
@@ -2710,9 +2805,11 @@ class GUIManager:
         # register logging handler
         self._handler = _TKOutputHandler(self)
         self._handler.setFormatter(OUTPUT_FORMATTER)
+        self._handler.setLevel(self._twitch.settings.logging_level)
+        self._handler.addFilter(lambda record: not getattr(record, "output_only", False))
         logger = logging.getLogger("TwitchDrops")
         logger.addHandler(self._handler)
-        if (logging_level := logger.getEffectiveLevel()) < logging.ERROR:
+        if (logging_level := self._twitch.settings.logging_level) < logging.ERROR:
             self.print(f"Logging level: {logging.getLevelName(logging_level)}")
         # gracefully handle Windows shutdown closing the application
         if sys.platform == "win32":
@@ -2744,12 +2841,30 @@ class GUIManager:
         except Exception:
             self._orig_theme_name = ''
         self.apply_theme(self._twitch.settings.dark_mode)
+        # Also release heavy views for normal taskbar minimization.
+        root.bind("<Unmap>", self._window_visibility_changed, add="+")
+        root.bind("<Map>", self._window_visibility_changed, add="+")
         # stay hidden in tray if needed, otherwise show the window when everything's ready
         if self._twitch.settings.tray and sys.platform != "darwin":
             # NOTE: this starts the tray icon thread
             self._root.after_idle(self.tray.minimize)
         else:
             self._root.after_idle(self._root.deiconify)
+
+    def _window_visibility_changed(self, event: tk.Event) -> None:
+        if event.widget is self._root:
+            self._set_minimized(self._root.state() in ("withdrawn", "iconic"))
+
+    def _set_minimized(self, minimized: bool) -> None:
+        if minimized == self._minimized:
+            return
+        self._minimized = minimized
+        if minimized:
+            self.inv.clear()
+            self.weekly.release()
+        else:
+            self.inv.resume()
+            self.weekly.refresh()
 
     # https://stackoverflow.com/questions/56329342/tkinter-treeview-background-tag-not-working
     def _fixed_map(self, option):
@@ -2952,6 +3067,13 @@ class GUIManager:
         self._cache.save(force=force)
 
     def grab_attention(self, *, sound: bool = True):
+        if (self._twitch.settings.tray and sys.platform != "darwin"
+                and self._root.state() == "withdrawn"):
+            # Startup, login prompts and errors must not steal focus from a user
+            # who chose tray mode. They can open the window from the tray menu.
+            self.tray.minimize()
+            self.tray.notify(_("gui", "tray", "attention"), TrayIcon.TITLE)
+            return
         self.tray.restore()
         self._root.focus_set()
         if sound:
@@ -2970,6 +3092,9 @@ class GUIManager:
     def clear_drop(self):
         self.progress.display(None)
         self.tray.update_title(None)
+
+    def set_mining_warning(self, message: str | None) -> None:
+        self.output.set_warning(message)
 
     def print(self, message: str):
         # print to our custom output

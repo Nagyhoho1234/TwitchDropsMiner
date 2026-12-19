@@ -10,6 +10,24 @@ watchdog, feature modules (webhooks.py/update_check.py/headless.py), the transla
 system, build/verify/release steps, release history, and upstream engagement tracking. This
 file only covers what a session needs before it even opens that doc.
 
+## Current local state — 2026-10-13
+
+`v16-fork.9` remains unreleased. The Windows executable in
+`dist/Twitch Drops Miner (by DevilXD).exe` was rebuilt successfully with
+`env310/Scripts/python.exe -m PyInstaller --clean --noconfirm build.spec`
+(Python 3.10.11, PyInstaller 6.21.0). The user reports that it seems to be working.
+
+Included changes: October upstream Twitch compatibility, updates from the personal
+GitHub fork for packaged clients, long-session recovery, tray-first startup,
+timestamped session logs, one tray warning per uninterrupted stall, a persistent
+Kimenet notice until confirmed recovery, a green checkmark retained between
+confirmation events, and thumbnail-only caching with heavy views released when hidden.
+
+No measured RAM reduction, multi-day stability result, automated test result or
+packaged updater test is available. No macOS/Linux build or release publication was
+performed in this session. See [DEVELOPMENT.md](DEVELOPMENT.md#local-delivery-status--2026-10-13)
+for the delivery record. The diagnostic copy of the deployed application was not modified.
+
 ## Hard rules
 
 - **Git identity for commits/pushes to this repo MUST be `Nagyhoho1234
@@ -25,18 +43,23 @@ file only covers what a session needs before it even opens that doc.
   — check `git fetch origin && git log master..origin/master` for what's new, diff against our
   equivalent, and only port what's genuinely missing (see DEVELOPMENT.md §10 for the tracked
   upstream threads).
-- Release flow (bump `FORK_VERSION` in `version.py`, changelog entry, commit, rebuild, verify,
-  `git push fork master`, `gh release create`) is documented in DEVELOPMENT.md §7 — follow it,
-  don't improvise a different process.
+- Release flow is documented in DEVELOPMENT.md §7: bump `FORK_VERSION`, update the
+  changelog, perform authorized checks, then publish the matching version tag to the
+  personal fork. The tag workflow assembles and publishes the stable release.
+  A local rebuild or source push alone does not deploy an update to clients.
 - **A release isn't done until it has all 6 platform builds** (Windows, macOS, Linux
   PyInstaller+AppImage × x86_64/aarch64), not just the Windows exe built locally. v16-fork.8
-  shipped Windows-only at first and had to be patched after the fact — trigger/confirm CI (§7
-  step 6) and pull the rest over from the `dev-build` pre-release (§7 step 8) as part of every
-  release, not as an afterthought.
+  shipped Windows-only at first and had to be patched after the fact. Use the current
+  stable-tag workflow (§7), which waits for all six builds before publishing.
 - Never commit secrets: `dist/cookies.jar`, `dist/settings.json`, `env310/`, `env314/`, `dist/`
   are git-ignored local-only — keep it that way.
 
 ## Verification before shipping
+
+Run these workloads only when execution or testing is explicitly requested. A
+documentation update does not authorize builds, tests, launches or publication.
+For authorized Windows commands, use the console-free launcher described in the
+user's AGENTS instructions; do not open flashing PowerShell/cmd windows.
 
 ```
 env310\Scripts\python -c "import py_compile,glob; [py_compile.compile(f,doraise=True) for f in glob.glob('*.py')]"
@@ -47,9 +70,12 @@ env310\Scripts\python check_progress.py   # independent server-side progress che
 
 ## CI
 
-`.github/workflows/ci.yml` ("Build") builds Windows/macOS/Linux (PyInstaller + AppImage,
-x86_64+aarch64) and refreshes a rolling `dev-build` pre-release on the fork. As of 2026-07-25 it
-had never fired on any push to `fork/master` (0 runs across 8 releases) despite
-`on: push: branches: [master]`; a manual `gh workflow run Build --repo
-Nagyhoho1234/TwitchDropsMiner --ref master` ran clean. Not yet confirmed whether push-triggered
-runs fire on their own — check on the next push and update this note.
+The current `.github/workflows/ci.yml` ("Build") defines Windows, macOS and Linux
+(PyInstaller + AppImage, x86_64/aarch64) packages. Master pushes and manual builds
+refresh the rolling `dev-build` prerelease. Stable version tags use a separate job
+that waits for all six packages, uploads them to a draft, then publishes it for
+updater-enabled clients. The embedded `FORK_VERSION` must match the tag.
+
+Historical observation (2026-07-25): push-triggered runs had not fired across the first
+eight fork releases; a manual Build run succeeded. The new stable-tag workflow and
+automatic trigger behavior were not exercised during the 2026-10-13 local rebuilds.

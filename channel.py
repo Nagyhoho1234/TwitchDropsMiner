@@ -428,7 +428,7 @@ class Channel:
         This performs a HEAD request on the stream's current playlist,
         to simulate watching the stream.
         Optimally, send every ~20 seconds to advance drops.
-        Used as the last-resort watch transport.
+        This is the default watch transport (upstream, October 2026).
         """
         if self._stream is None:
             return False
@@ -450,7 +450,10 @@ class Channel:
             "GET", stream_url, headers={"Connection": "close"}
         ) as chunks_response:
             if chunks_response.status >= 400:
-                # if the stream goes OFFLINE, trying to get a list of chunks returns a 404
+                # Signed playlists can expire during a long session. Obtain a fresh
+                # playback token on the next attempt instead of reusing a failed URL.
+                if self._stream is not None:
+                    self._stream._stream_url = None
                 return False
             available_chunks: str = await chunks_response.text()
         # the response may contain some invalid JSON with duplicate double quotes
@@ -470,25 +473,20 @@ class Channel:
             if "error" in available_json:
                 logger.error(f"Send watch error: \"{available_json['error']}\"")
             return False
-        # the list contains ~10-13 chunks of the stream at 2s intervals,
-        # pick the last chunk URL available. Ensure it's not the end-of-stream tag,
-        # otherwise use the 2nd to last line.
-        chunks_list: list[str] = available_chunks.strip().split("\n")
-        selected_chunk: str = chunks_list[-1]
-        if selected_chunk == "#EXT-X-ENDLIST":
-            if len(chunks_list) < 2:
-                return False
-            selected_chunk = chunks_list[-2]
-        if not selected_chunk:
+        # Upstream's current method watches every media segment in the playlist.
+        chunks_list: list[URLType] = [
+            URLType(chunk.strip())
+            for chunk in available_chunks.splitlines()
+            if chunk.strip().startswith("https://")
+        ]
+        if not chunks_list:
             return False
-        # the chunk URL comes from remote playlist data - never follow non-HTTPS targets
-        if not selected_chunk.startswith("https://"):
-            return False
-        stream_chunk_url: URLType = URLType(selected_chunk)
-        # sending a HEAD request is enough to advance the drops,
-        # without downloading the actual stream data
-        async with self._twitch.request("HEAD", stream_chunk_url) as head_response:
-            return head_response.status == 200
+        for stream_chunk_url in chunks_list:
+            # HEAD advances watch time without downloading video or audio.
+            async with self._twitch.request("HEAD", stream_chunk_url) as head_response:
+                if head_response.status != 200:
+                    return False
+        return True
 
     async def _send_watch_spade(self) -> bool:
         if self._stream is None:

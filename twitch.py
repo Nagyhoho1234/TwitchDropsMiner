@@ -3,7 +3,8 @@ from __future__ import annotations
 import json
 import asyncio
 import logging
-from time import time
+from time import monotonic, time
+from pathlib import Path
 from copy import deepcopy
 from itertools import chain
 from functools import partial
@@ -21,7 +22,6 @@ from channel import Channel
 from websocket import WebsocketPool
 from webhooks import WebhookNotifier
 from inventory import DropsCampaign
-from update_check import update_check_loop
 from exceptions import (
     ExitRequest,
     GQLException,
@@ -52,6 +52,7 @@ from constants import (
     WATCH_INTERVAL,
     WATCH_TRANSPORTS,
     WATCH_TRANSPORT_SWITCH_MINUTES,
+    MINING_WARNING_MINUTES,
     State,
     ClientType,
     PriorityMode,
@@ -97,6 +98,7 @@ class _AuthState:
         self._twitch: Twitch = twitch
         self._lock = asyncio.Lock()
         self._logged_in = asyncio.Event()
+        self._validated_at: float = 0
         self.user_id: int
         self.device_id: str
         self.session_id: str
@@ -377,9 +379,10 @@ class _AuthState:
             await self._validate()
 
     async def _validate(self):
+        validation_due = monotonic() - self._validated_at >= 60 * 60
         if not hasattr(self, "session_id"):
             self.session_id = create_nonce(CHARS_HEX_LOWER, 16)
-        if not self._hasattrs("device_id", "access_token", "user_id"):
+        if validation_due or not self._hasattrs("device_id", "access_token", "user_id"):
             session = await self._twitch.get_session()
             jar = cast(aiohttp.CookieJar, session.cookie_jar)
             client_info: ClientInfo = self._twitch._client_type
@@ -396,7 +399,7 @@ class _AuthState:
             # doing the request ends up setting the "unique_id" value in the cookie
             cookie = jar.filter_cookies(client_info.CLIENT_URL)
             self.device_id = cookie["unique_id"].value
-        if not self._hasattrs("access_token", "user_id"):
+        if validation_due or not self._hasattrs("access_token", "user_id"):
             # looks like we're missing something
             login_form: LoginForm = self._twitch.gui.login
             logger.info("Checking login")
@@ -419,12 +422,15 @@ class _AuthState:
                         if response.status == 401:
                             # the access token we have is invalid - clear the cookie and reauth
                             logger.info("Restored session is invalid")
+                            self.invalidate()
                             assert client_info.CLIENT_URL.host is not None
                             jar.clear_domain(client_info.CLIENT_URL.host)
                             continue
                         elif response.status == 200:
                             validate_response = await response.json()
                             break
+                        else:
+                            raise LoginException(f"Token validation returned HTTP {response.status}")
                 else:
                     raise RuntimeError("Login verification failure (step #2)")
                 # ensure the cookie's client ID matches the currently selected client
@@ -436,6 +442,7 @@ class _AuthState:
                 COOKIES_PATH.unlink(missing_ok=True)
             else:
                 raise RuntimeError("Login verification failure (step #1)")
+            self._validated_at = monotonic()
             self.user_id = int(validate_response["user_id"])
             cookie["persistent"] = str(self.user_id)
             logger.info(f"Login successful, user ID: {self.user_id}")
@@ -489,8 +496,11 @@ class Twitch:
         # single pass so we never keep cycling transports the web client no longer uses)
         self._rotations_since_stall: int = 0
         self._no_progress_minutes: int = 0
+        self._no_progress_seconds: float = 0
+        self._watchdog_checked_at: float = monotonic()
         self._ws_progress_received: bool = False
         self._mining_stalled: bool = False
+        self._progress_unconfirmed: bool = False
         # Internal event bus: features subscribe via on_event, producers call emit_event.
         # Events: drop_claimed(drop), campaign_discovered(campaign), campaign_finished(campaign),
         # mining_stalled(minutes, transport), transport_rotated(old, new),
@@ -504,6 +514,9 @@ class Twitch:
         self.webhooks: WebhookNotifier = WebhookNotifier(self)
         # Trust indicators: mirror each watch cycle's confirmation state in the GUI
         self.on_event("watch_minute", self.gui.progress.update_verification)
+        self.on_event("watch_minute", self._on_watch_health)
+        self.on_event("mining_stalled", self._on_mining_stalled)
+        self.on_event("mining_recovered", self._on_mining_recovered)
         # Session statistics: updated via the event bus below, displayed on the main tab
         self.session_stats: SessionStats = SessionStats()
 
@@ -545,8 +558,12 @@ class Twitch:
         self.websocket = WebsocketPool(self)
         # Maintenance task
         self._mnt_task: asyncio.Task[None] | None = None
-        # Update check task
-        self._update_check_task: asyncio.Task[None] | None = None
+        self.pending_update: Path | None = None
+        self._recovery_requested = asyncio.Event()
+        self._recovery_reason: str = ""
+        self._next_recovery_at: float = 0
+        self._inventory_refreshed_at: float = monotonic()
+        self._watch_cycle_at: float = monotonic()
 
     def on_event(self, name: str, callback: Callable[..., Any]) -> None:
         """
@@ -566,6 +583,48 @@ class Twitch:
                     task.add_done_callback(self._event_tasks.discard)
             except Exception:
                 logger.exception(f"Event listener for '{name}' failed")
+
+    def _on_watch_health(
+        self, confirmed: bool, transport: str, unconfirmed_minutes: int
+    ) -> None:
+        if confirmed:
+            if self._progress_unconfirmed:
+                self._on_mining_recovered(transport=transport)
+            return
+        if unconfirmed_minutes < 1:
+            return
+        if not self._progress_unconfirmed:
+            self._progress_unconfirmed = True
+            message = _("gui", "progress", "unconfirmed_notice").format(
+                minutes=unconfirmed_minutes, transport=transport
+            )
+            self.print(message)
+            self.gui.set_mining_warning(_("gui", "progress", "warning_persistent"))
+        if unconfirmed_minutes >= MINING_WARNING_MINUTES and not self._mining_stalled:
+            # Retain this latch through channel changes, transport switches and reconnects.
+            # Only actual server-confirmed progress rearms the notification.
+            self._mining_stalled = True
+            self.emit_event(
+                "mining_stalled", minutes=unconfirmed_minutes, transport=transport
+            )
+
+    def _on_mining_stalled(self, minutes: int, transport: str) -> None:
+        self._progress_unconfirmed = True
+        message = _("gui", "progress", "warning").format(
+            minutes=minutes, transport=transport
+        )
+        # Print once to Kimenet regardless of verbosity, and retain WARNING in the file.
+        logger.warning(message, extra={"output_only": True})
+        self.gui.print(message)
+        self.gui.set_mining_warning(_("gui", "progress", "warning_persistent"))
+        self.gui.tray.notify(message, title=_("gui", "progress", "warning_title"))
+
+    def _on_mining_recovered(self, transport: str) -> None:
+        self._progress_unconfirmed = False
+        self._mining_stalled = False
+        self.gui.set_mining_warning(None)
+        # Recovery stays in Kimenet and the log; it does not trigger another pop-up.
+        self.print(_("gui", "progress", "recovered").format(transport=transport))
 
     async def get_session(self) -> aiohttp.ClientSession:
         if (session := self._session) is not None:
@@ -605,15 +664,18 @@ class Twitch:
     async def shutdown(self) -> None:
         start_time = time()
         self.stop_watching()
-        if self._watching_task is not None:
-            self._watching_task.cancel()
-            self._watching_task = None
-        if self._mnt_task is not None:
-            self._mnt_task.cancel()
-            self._mnt_task = None
-        if self._update_check_task is not None:
-            self._update_check_task.cancel()
-            self._update_check_task = None
+        render_tasks = self.gui.inv.clear() or []
+        tasks = [task for task in (self._watching_task, self._mnt_task) if task is not None]
+        tasks.extend(render_tasks)
+        tasks.extend(
+            channel._pending_stream_up for channel in self.channels.values()
+            if channel._pending_stream_up is not None
+        )
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self._watching_task = None
+        self._mnt_task = None
         # stop websocket, close session and save cookies
         await self.websocket.stop(clear_topics=True)
         if self._session is not None:
@@ -628,9 +690,17 @@ class Twitch:
             await self._session.close()
             self._session = None
         self._drops.clear()
+        self.gui.channels.clear()
         self.channels.clear()
         self.inventory.clear()
         self._auth_state.clear()
+        self._watch_transport_idx = 0
+        self._known_good_transport_idx = 0
+        self._rotations_since_stall = 0
+        self._no_progress_minutes = 0
+        self._no_progress_seconds = 0
+        self._watchdog_checked_at = monotonic()
+        self._ws_progress_received = False
         self.wanted_games.clear()
         self._mnt_triggers.clear()
         # wait at least half a second + whatever it takes to complete the closing
@@ -669,6 +739,7 @@ class Twitch:
         """
         Can be used to print messages within the GUI.
         """
+        logger.info(message, extra={"output_only": True})
         self.gui.print(message)
 
     def save(self, *, force: bool = False) -> None:
@@ -699,21 +770,85 @@ class Twitch:
             return viewers
         return -1
 
+    def request_recovery(self, reason: str) -> None:
+        if not self.gui.close_requested and not self._recovery_requested.is_set():
+            self._recovery_reason = reason
+            self._recovery_requested.set()
+
+    async def _session_health(self) -> NoReturn:
+        """Recover stopped work without resetting healthy or legitimately idle sessions."""
+        while True:
+            try:
+                await asyncio.wait_for(self._recovery_requested.wait(), timeout=60)
+            except asyncio.TimeoutError:
+                pass
+            if self.gui.close_requested:
+                raise ExitRequest()
+            if self._recovery_requested.is_set():
+                raise ReloadRequest()
+            if not self._auth_state._logged_in.is_set():
+                continue  # Waiting for the user to log in is not a stalled miner.
+            now = monotonic()
+            if now - self._inventory_refreshed_at > 90 * 60:
+                self.request_recovery("Inventory refresh has not completed for 90 minutes")
+            elif self._watching_task is not None and self._watching_task.done():
+                self.request_recovery("Watch task stopped unexpectedly")
+            elif (self.watching_channel.has_value()
+                    and now - self._watch_cycle_at > 10 * 60):
+                self.request_recovery("Watch loop has not completed a cycle for 10 minutes")
+
     async def run(self):
         if self.settings.dump:
             with open(DUMP_PATH, 'w', encoding="utf8"):
-                # replace the existing file with an empty one
                 pass
-        while True:
+        while not self.gui.close_requested:
+            self._recovery_requested.clear()
+            self._recovery_reason = ""
+            self._inventory_refreshed_at = monotonic()
+            self._watch_cycle_at = monotonic()
+            run_task = asyncio.create_task(self._run())
+            health_task = asyncio.create_task(self._session_health())
             try:
-                await self._run()
-                break
-            except ReloadRequest:
-                await self.shutdown()
+                try:
+                    done, _pending = await asyncio.wait(
+                        (run_task, health_task), return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    # A requested recovery takes precedence over a simultaneously
+                    # completed main task; explicit user closure always wins below.
+                    if health_task in done:
+                        await health_task
+                    await run_task
+                    break
+                finally:
+                    run_task.cancel()
+                    health_task.cancel()
+                    await asyncio.gather(run_task, health_task, return_exceptions=True)
             except ExitRequest:
                 break
-            except aiohttp.ContentTypeError as exc:
-                raise RequestException(_("login", "unexpected_content")) from exc
+            except CaptchaRequired:
+                raise
+            except (ReloadRequest, RequestException, aiohttp.ClientError) as exc:
+                if self.gui.close_requested:
+                    break
+                automatic = not isinstance(exc, ReloadRequest) or bool(self._recovery_reason)
+                if automatic:
+                    reason = self._recovery_reason or type(exc).__name__
+                    logger.warning("Recovering mining session: %s", reason)
+                    self.print(f"Reconnecting the mining session: {reason}")
+                await self.shutdown()
+                self.save()
+                # Bound retries during an outage; a normal manual Reload stays immediate.
+                if automatic:
+                    delay = max(0, self._next_recovery_at - monotonic())
+                    if delay:
+                        self.print(f"Retrying the mining session in {round(delay)} seconds.")
+                        try:
+                            await asyncio.wait_for(self.gui.wait_until_closed(), timeout=delay)
+                        except asyncio.TimeoutError:
+                            pass
+                    self._next_recovery_at = monotonic() + 15 * 60
+                if self.gui.close_requested:
+                    break
 
     async def _run(self):
         """
@@ -726,15 +861,12 @@ class Twitch:
         """
         self.gui.start()
         auth_state = await self.get_auth()
+        self._inventory_refreshed_at = monotonic()
         await self.websocket.start()
         # NOTE: watch task is explicitly restarted on each new run
         if self._watching_task is not None:
             self._watching_task.cancel()
         self._watching_task = asyncio.create_task(self._watch_loop())
-        # NOTE: update check task is explicitly restarted on each new run as well
-        if self._update_check_task is not None:
-            self._update_check_task.cancel()
-        self._update_check_task = asyncio.create_task(update_check_loop(self))
         # Add default topics
         self.websocket.add_topics([
             WebsocketTopic("User", "Drops", auth_state.user_id, self.process_drops),
@@ -1025,7 +1157,6 @@ class Twitch:
 
     @task_wrapper(critical=True)
     async def _watch_loop(self) -> NoReturn:
-        interval: float = WATCH_INTERVAL.total_seconds()
         while True:
             channel: Channel = await self.watching_channel.get()
             if not channel.online:
@@ -1033,18 +1164,21 @@ class Twitch:
                 self.stop_watching()
                 continue
             # logger.log(CALL, f"Sending watch payload to: {channel.name}")
+            transport = WATCH_TRANSPORTS[self._watch_transport_idx]
+            interval = WATCH_INTERVAL.total_seconds() if transport == "playlist" else 59.0
+            last_sent: float = monotonic()
             succeeded: bool = await channel.send_watch()
-            last_sent: float = time()
             if not succeeded:
                 logger.log(CALL, f"Watch requested failed for channel: {channel.name}")
-            # wait ~20 seconds for a progress update
-            await asyncio.sleep(20)
+            # Match upstream: allow 15 seconds from send start for a progress update.
+            await asyncio.sleep(max(0, 15 - (monotonic() - last_sent)))
             # check-and-clear: did a websocket progress event arrive since the last check?
             ws_progress: bool = self._ws_progress_received
             self._ws_progress_received = False
             # set to True only when Twitch itself reports the watched minutes went up
             progress_confirmed: bool = False
-            if self.gui.progress.minute_almost_done():
+            if (self.gui.progress.minute_almost_done()
+                    or monotonic() - self._watchdog_checked_at >= 60):
                 # If the previous update was more than ~60s ago, and the progress tracker
                 # isn't counting down anymore, that means Twitch has temporarily
                 # stopped reporting drop's progress. To ensure the timer keeps at least somewhat
@@ -1106,9 +1240,15 @@ class Twitch:
                 # we should be earning, but Twitch isn't counting our watch time
                 # via the current transport - try the next one after enough dead minutes.
                 # NOTE: Progress "bumped" locally by Solution 2 above isn't real progress.
+                now = monotonic()
+                # Count elapsed time, not 20-second playlist cycles. Long request
+                # outages contribute at most one minute per successful check.
+                elapsed = min(now - self._watchdog_checked_at, 60.0)
+                self._watchdog_checked_at = now
                 if ws_progress or progress_confirmed or not handled:
                     # progress got confirmed, or there's no drop to expect progress on
                     self._no_progress_minutes = 0
+                    self._no_progress_seconds = 0
                     if ws_progress or progress_confirmed:
                         # real server-confirmed progress: the current transport works,
                         # remember it and reset the rotation attempt counter
@@ -1123,7 +1263,8 @@ class Twitch:
                 elif current_drop_queried:
                     # the query went through, yet Twitch reports no watching session
                     # or no watched minutes increase - our watch events aren't counted
-                    self._no_progress_minutes += 1
+                    self._no_progress_seconds += elapsed
+                    self._no_progress_minutes = int(self._no_progress_seconds // 60)
                     if self._no_progress_minutes >= WATCH_TRANSPORT_SWITCH_MINUTES:
                         self._rotate_watch_transport()
                 # otherwise, GQL is down and there's no way to tell either way,
@@ -1131,6 +1272,8 @@ class Twitch:
             elif ws_progress:
                 # server-confirmed progress arrived over the websocket
                 self._no_progress_minutes = 0
+                self._no_progress_seconds = 0
+                self._watchdog_checked_at = monotonic()
                 self._known_good_transport_idx = self._watch_transport_idx
                 self._rotations_since_stall = 0
                 if self._mining_stalled:
@@ -1139,7 +1282,7 @@ class Twitch:
                         "mining_recovered",
                         transport=WATCH_TRANSPORTS[self._watch_transport_idx],
                     )
-            # one event per watch cycle (~1 min): whether Twitch confirmed our progress,
+            # one event per watch cycle: whether Twitch confirmed our progress,
             # which transport was used, and the current dead-minute count
             self.emit_event(
                 "watch_minute",
@@ -1147,7 +1290,8 @@ class Twitch:
                 transport=WATCH_TRANSPORTS[self._watch_transport_idx],
                 unconfirmed_minutes=self._no_progress_minutes,
             )
-            await self._watch_sleep(interval - min(time() - last_sent, interval))
+            self._watch_cycle_at = monotonic()
+            await self._watch_sleep(max(0, interval - (monotonic() - last_sent)))
 
     @task_wrapper(critical=True)
     async def _maintenance_task(self) -> None:
@@ -1223,6 +1367,12 @@ class Twitch:
         )
 
     def watch(self, channel: Channel, *, update_status: bool = True):
+        if self.watching_channel.get_with_default(None) != channel:
+            self._watch_cycle_at = monotonic()
+            self._watchdog_checked_at = monotonic()
+            self._no_progress_seconds = 0
+            self._no_progress_minutes = 0
+            self._ws_progress_received = False
         self.gui.tray.change_icon("active")
         self.gui.channels.set_watching(channel)
         self.watching_channel.set(channel)
@@ -1242,24 +1392,12 @@ class Twitch:
 
     def _rotate_watch_transport(self):
         self._no_progress_minutes = 0
-        # Bounded rotation: try each alternate transport at most once per stall. If a full
-        # pass restores nothing, this is a Twitch-side outage rather than a transport we can
-        # fix by switching - stop cycling (which would keep emitting watch events through
-        # methods the current web client no longer uses, the only case where rotation could
-        # look unusual) and settle back on the last-known-good transport, alerting only.
+        self._no_progress_seconds = 0
+        self._watchdog_checked_at = monotonic()
+        # Try each transport once, then rebuild the entire session. Merely
+        # waiting here used to leave stale connections stuck until a manual restart.
         if self._rotations_since_stall >= len(WATCH_TRANSPORTS) - 1:
-            if self._watch_transport_idx != self._known_good_transport_idx:
-                self._watch_transport_idx = self._known_good_transport_idx
-                transport = WATCH_TRANSPORTS[self._watch_transport_idx]
-                logger.warning(
-                    "All watch methods tried without restoring progress; this looks like a "
-                    f"Twitch-side outage. Settling back on '{transport}' and waiting for it "
-                    "to recover."
-                )
-                self.print(
-                    "Drop progress still isn't counted after trying every watch method - "
-                    "this looks like a Twitch-side issue. Waiting for it to recover."
-                )
+            self.request_recovery("No confirmed progress after trying every watch method")
             return
         old_transport: str = WATCH_TRANSPORTS[self._watch_transport_idx]
         self._watch_transport_idx = (self._watch_transport_idx + 1) % len(WATCH_TRANSPORTS)
@@ -1439,8 +1577,6 @@ class Twitch:
                 self.change_state(State.INVENTORY_FETCH)
             return
         assert msg_type == "drop-progress"
-        # any progress event means Twitch is counting our watch time via the current transport
-        self._ws_progress_received = True
         if drop is not None:
             drop_text = (
                 f"{drop.name} ({drop.campaign.game}, "
@@ -1451,7 +1587,10 @@ class Twitch:
             drop_text = "<Unknown>"
         logger.log(CALL, f"Drop update from websocket: {drop_text}")
         if drop is not None and drop.can_earn(self.watching_channel.get_with_default(None)):
-            # the received payload is for the drop we expected
+            # Repeated zero-delta reports restart the timer, but only actual
+            # increases count as confirmed mining for the watchdog/statistics.
+            if message["data"]["current_progress_min"] > drop.real_current_minutes:
+                self._ws_progress_received = True
             drop.update_minutes(message["data"]["current_progress_min"])
 
     @task_wrapper
@@ -1557,6 +1696,10 @@ class Twitch:
                     json=ops,
                     headers=auth_state.headers(user_agent=self._client_type.USER_AGENT, gql=True),
                 ) as response:
+                    if response.status == 401:
+                        self._auth_state.invalidate()
+                        self.request_recovery("Twitch rejected the cached login token")
+                        raise ReloadRequest()
                     response_json: JsonType | list[JsonType] = await response.json()
             gql_logger.debug(f"GQL Response: {response_json}")
             orig_response = response_json
@@ -1598,6 +1741,7 @@ class Twitch:
                             elif (
                                 error_dict["message"] in (
                                     "service timeout",
+                                    "request cancelled",
                                     "service unavailable",
                                     "context deadline exceeded",
                                 )
@@ -1689,10 +1833,11 @@ class Twitch:
                 chunk_campaigns_data = await coro
                 # merge the inventory and campaigns datas together
                 inventory_data = self._merge_data(inventory_data, chunk_campaigns_data)
-        except Exception:
-            # asyncio.as_completed doesn't cancel tasks on errors
+        except (Exception, asyncio.CancelledError):
+            # Session recovery also cancels the parent inventory fetch.
             for task in fetch_campaigns_tasks:
                 task.cancel()
+            await asyncio.gather(*fetch_campaigns_tasks, return_exceptions=True)
             raise
         # filter out invalid campaigns
         for campaign_id in list(inventory_data.keys()):
@@ -1756,8 +1901,7 @@ class Twitch:
         # re-render the "This Week" tab now that inventory (incl. account-link
         # status) is fresh; it doesn't need the CDN images loaded below
         self.gui.weekly.refresh()
-        # concurrently add the campaigns into the GUI
-        # NOTE: this fetches pictures from the CDN, so might be slow without a cache
+        # Notify the inventory view; it renders artwork separately only while visible.
         status_update(
             _("gui", "status", "adding_campaigns").format(counter=f"(0/{len(campaigns)})")
         )
@@ -1776,10 +1920,11 @@ class Twitch:
                 # this is needed here explicitly, because cache reads from disk don't raise this
                 if self.gui.close_requested:
                     raise ExitRequest()
-        except Exception:
-            # asyncio.as_completed doesn't cancel tasks on errors
+        except (Exception, asyncio.CancelledError):
+            # Session recovery also cancels the parent inventory fetch.
             for task in add_campaign_tasks:
                 task.cancel()
+            await asyncio.gather(*add_campaign_tasks, return_exceptions=True)
             raise
         self._mnt_triggers.extend(sorted(switch_triggers))
         # trim out all triggers that we're already past
@@ -1790,6 +1935,7 @@ class Twitch:
         if self._mnt_task is not None and not self._mnt_task.done():
             self._mnt_task.cancel()
         self._mnt_task = asyncio.create_task(self._maintenance_task())
+        self._inventory_refreshed_at = monotonic()
 
     async def verify_drop_progress(self) -> None:
         """

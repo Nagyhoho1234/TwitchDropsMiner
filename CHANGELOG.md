@@ -4,6 +4,67 @@ This fork tracks [DevilXD/TwitchDropsMiner](https://github.com/DevilXD/TwitchDro
 master, with the changes below applied on top. If upstream ships its own fix for an issue
 listed here, prefer upstream's version.
 
+## v16-fork.9 — unreleased
+
+### Memory usage
+- Load inventory artwork only while its tab is visible. Minimize to the tray or
+  taskbar to cancel artwork loads and release inventory/weekly-list widgets and
+  thumbnails; rebuild the visible tab on restore, preserving weekly selections.
+- Keep only small Tk thumbnails in memory, close decoded images promptly, and
+  cap newly cached artwork at 144 × 144. Reduce older originals when next read.
+- Cancel inventory rendering before replacing the Twitch session.
+
+### Diagnostics
+- Preserve a separate startup-timestamped log for each launch by default, rotating
+  at 5 MiB with five backups per session. Record output, startup details and failures;
+  keep logs through updates. Add `--no-log` for opting out.
+- Pin an unconfirmed-progress notice in Kimenet from the first unconfirmed minute.
+  Request one tray warning after five minutes, without recurring stall pop-ups.
+  Keep the notice through reconnects until Twitch confirms progress; log warning
+  and recovery. Include English and Hungarian messages.
+
+### Fixed
+- Keep the green confirmed-progress checkmark between playlist cycles; change it only
+  on a new verification state or when the active drop is cleared.
+- Long-session recovery: revalidate cached login hourly, discard failed playlist URLs,
+  and rebuild stalled/failed mining sessions with a fifteen-minute retry cooldown.
+  Wait for cancelled work before replacing its HTTP session and clear old channel state.
+  The historical 5–7 day stall could not be confirmed from the available log.
+- Windows/Linux now start in the tray by default; use the tray Show action or
+  `--window` to open the window. Login/error attention requests no longer force a
+  hidden tray window open. Autostart retains an explicit tray/window choice.
+- Port upstream changes through `f693b0c` (2026-10-09): watch every HTTPS media segment
+  in the playlist with HEAD requests, use the 20-second playlist cadence, update Inventory
+  and Campaigns persisted-query hashes and browser user agents, retry transient
+  `request cancelled` GraphQL errors, and restart progress timers on zero-delta reports.
+- Keep the fork's bounded transport fallback, using elapsed minutes for its watchdog
+  and the original minute cadence for Spade/GQL. Duplicate progress reports no longer
+  count as confirmed mining. Check server progress at least once per minute even when
+  repeated zero-delta reports keep restarting the display timer.
+- Include upstream's Linux AppIndicator library lookup fix for non-multiarch distros.
+
+### Added
+- Automatic stable-release downloads and installation from this personal GitHub fork
+  for Windows, macOS and Linux packaged clients, with SHA-256 verification, state
+  preservation, graceful restart, a previous-version backup and rollback on install/
+  process-launch errors. Windows helpers create no console windows.
+- Startup/hourly checks independent of Twitch reloads, and separate settings for
+  notifications versus automatic installation (enabled by default).
+- English and Hungarian updater messages; other languages use the English fallback.
+- Stable tag workflow: check the tag matches `FORK_VERSION`, build all six existing
+  platform packages, upload to a draft, then publish the complete release for clients.
+
+### Delivery notes
+- Existing clients need one manual upgrade to this updater-enabled version.
+- Windows executable rebuilt successfully on 2026-10-13 with Python 3.10.11 and
+  PyInstaller 6.21.0, including the memory changes and persistent green checkmark.
+  Output: `dist/Twitch Drops Miner (by DevilXD).exe`.
+- The user reports that the rebuilt app seems to be working. RAM reduction and
+  multi-day stability have not been measured; no automated tests or independent
+  Twitch checks were run. Packaged updater behavior and macOS/Linux builds remain
+  untested in this session.
+- Local build only: no commit, push, tag or release publication performed.
+
 ## v16-fork.8 — 2026-07-25
 
 ### Fixed

@@ -7,7 +7,7 @@ import logging
 from pathlib import Path
 from copy import deepcopy
 from enum import Enum, auto
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Dict, Literal, NewType, TYPE_CHECKING
 
 from yarl import URL
@@ -100,7 +100,10 @@ SCRIPTS_PATH = Path(VENV_PATH, SYS_SCRIPTS)
 # NOTE: These don't have to be available to the end-user, so the path points to the internal dir
 LANG_PATH = _resource_path("lang")
 # Other Paths
-LOG_PATH = Path(WORKING_DIR, "log.txt")
+LOG_PATH = Path(
+    WORKING_DIR, "logs",
+    f"tdm_{datetime.now():%Y-%m-%d_%H-%M-%S_%f}_{os.getpid()}.log",
+)
 DUMP_PATH = Path(WORKING_DIR, "dump.dat")
 LOCK_PATH = Path(WORKING_DIR, "lock.file")
 CACHE_PATH = Path(WORKING_DIR, "cache")
@@ -127,13 +130,14 @@ DEFAULT_LANG = "English"
 PING_INTERVAL = timedelta(minutes=3)
 PING_TIMEOUT = timedelta(seconds=10)
 ONLINE_DELAY = timedelta(seconds=120)
-WATCH_INTERVAL = timedelta(seconds=59)
+WATCH_INTERVAL = timedelta(seconds=20)
 # Watch transports, in rotation order. Twitch has flip-flopped between counting
-# Spade POST and GQL watch events (issues #1038, #1099) - if no server-confirmed
+# playlist HEAD, Spade POST and GQL watch events - if no server-confirmed
 # drop progress happens for WATCH_TRANSPORT_SWITCH_MINUTES in a row,
 # the watch loop watchdog rotates to the next transport.
-WATCH_TRANSPORTS: tuple[str, ...] = ("spade", "gql", "playlist")
+WATCH_TRANSPORTS: tuple[str, ...] = ("playlist", "spade", "gql")
 WATCH_TRANSPORT_SWITCH_MINUTES = 15
+MINING_WARNING_MINUTES = 5
 # Strings
 WINDOW_TITLE = f"Twitch Drops Miner v{__version__} (by DevilXD)"
 # Logging
@@ -172,7 +176,7 @@ class ClientType:
         "kimne78kx3ncx6brgo4mv6wki5h1ko",
         (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
+            "(KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36"
         ),
     )
     MOBILE_WEB = ClientInfo(
@@ -183,31 +187,31 @@ class ClientType:
             # other platforms only use the major version
             (
                 "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/138.0.7204.158 Mobile Safari/537.36"
+                "(KHTML, like Gecko) Chrome/153.0.7204.158 Mobile Safari/537.36"
             ),
             (
                 "Mozilla/5.0 (Linux; Android 16; SM-A205U) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/138.0.7204.158 Mobile Safari/537.36"
+                "(KHTML, like Gecko) Chrome/153.0.7204.158 Mobile Safari/537.36"
             ),
             (
                 "Mozilla/5.0 (Linux; Android 16; SM-A102U) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/138.0.7204.158 Mobile Safari/537.36"
+                "(KHTML, like Gecko) Chrome/153.0.7204.158 Mobile Safari/537.36"
             ),
             (
                 "Mozilla/5.0 (Linux; Android 16; SM-G960U) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/138.0.7204.158 Mobile Safari/537.36"
+                "(KHTML, like Gecko) Chrome/153.0.7204.158 Mobile Safari/537.36"
             ),
             (
                 "Mozilla/5.0 (Linux; Android 16; SM-N960U) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/138.0.7204.158 Mobile Safari/537.36"
+                "(KHTML, like Gecko) Chrome/153.0.7204.158 Mobile Safari/537.36"
             ),
             (
                 "Mozilla/5.0 (Linux; Android 16; LM-Q720) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/138.0.7204.158 Mobile Safari/537.36"
+                "(KHTML, like Gecko) Chrome/153.0.7204.158 Mobile Safari/537.36"
             ),
             (
                 "Mozilla/5.0 (Linux; Android 16; LM-X420) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/138.0.7204.158 Mobile Safari/537.36"
+                "(KHTML, like Gecko) Chrome/153.0.7204.158 Mobile Safari/537.36"
             ),
         ]
     )
@@ -250,7 +254,7 @@ class ClientType:
         "ue6666qo983tsx6so1t0vnawi233wa",
         (
             "Mozilla/5.0 (Linux; Android 7.1; Smart Box C1) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
+            "(KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36"
         ),
     )
 
@@ -351,7 +355,7 @@ GQL_QUERIES: dict[str, GQLPersistedQuery] = {
     # returns all in-progress campaigns
     "Inventory": GQLPersistedQuery(
         "Inventory",
-        "d86775d0ef16a63a33ad52e80eaff963b2d5b72fada7c991504a57496e1d8e4b",
+        "8337eb8541b314040b0edde0c09c5c7a2783ba1960aa9edfbf3bac16d0fec404",
         variables={
             "fetchRewardCampaigns": False,
         }
@@ -368,7 +372,7 @@ GQL_QUERIES: dict[str, GQLPersistedQuery] = {
     # returns all available campaigns
     "Campaigns": GQLPersistedQuery(
         "ViewerDropsDashboard",
-        "5a4da2ab3d5b47c9f9ce864e727b2cb346af1e3ea8b897fe8f704a97ff017619",
+        "c16bb890cc8ce7647a96ee69cd313d423a378a3dedadf630a1017cde18975feb",
         variables={
             "fetchRewardCampaigns": False,
         }

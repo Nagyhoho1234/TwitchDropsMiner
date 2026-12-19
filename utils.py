@@ -148,17 +148,17 @@ def task_wrapper(
             except Exception:
                 logger.exception(f"Exception in {afunc.__name__} task")
                 if critical:
-                    # critical task's death should trigger a termination.
+                    # Let the session supervisor recover a failed background task.
                     # there isn't an easy and sure way to obtain the Twitch instance here,
                     # but we can improvise finding it
                     from twitch import Twitch  # cyclic import
                     probe = args and args[0] or None  # extract from 'self' arg
                     if isinstance(probe, Twitch):
-                        probe.close()
+                        probe.request_recovery(f"Background task {afunc.__name__} failed")
                     elif probe is not None:
                         probe = getattr(probe, "_twitch", None)  # extract from '_twitch' attr
                         if isinstance(probe, Twitch):
-                            probe.close()
+                            probe.request_recovery(f"Background task {afunc.__name__} failed")
                 raise  # raise up to the wrapping task
         return wrapper
     if afunc is None:

@@ -55,7 +55,8 @@
             "minimize": "Kicsinyítés a tálcára",
             "show": "Megjelenítés",
             "quit": "Kilépés",
-            "new_campaign": "Új kampány"
+            "new_campaign": "Új kampány",
+            "attention": "A program a figyelmedet kéri. Nyisd meg az ablakot a tálcaikon menüjéből."
         },
         "login": {
             "name": "Bejelentkezés",
@@ -91,7 +92,12 @@
             "verified": "A Twitch megerősítette ✔",
             "unverified": "{minutes} perce nincs megerősítve ⚠",
             "transport": "Megtekintési mód: {transport}",
-            "eta": "kész ≈ {time}"
+            "eta": "kész ≈ {time}",
+            "unconfirmed_notice": "A Twitch {minutes} perce nem erősítette meg a drop haladását (módszer: {transport}). Megerősítésre várunk.",
+            "warning_title": "A drop haladása nincs megerősítve",
+            "warning": "⚠ A Twitch {minutes} perce nem erősítette meg a drop haladását (módszer: {transport}). Lehet, hogy a dropszerzés nem működik.",
+            "warning_persistent": "⚠ A Twitch nem erősítette meg a drop haladását. Lehet, hogy a dropszerzés nem működik. Megerősített helyreállásra várunk.",
+            "recovered": "A Twitch ismét megerősítette a drop haladását (módszer: {transport})."
         },
         "channels": {
             "name": "Csatornák",
@@ -148,8 +154,9 @@
                 "webhook_test": "Teszt",
                 "webhook_test_sent": "Tesztüzenet elküldve.",
                 "webhook_test_failed": "A tesztüzenet küldése nem sikerült.",
-                "update_check": "Frissítések keresése induláskor: ",
-                "skip_unfinishable": "A határidőre nem teljesíthető kampányok kihagyása: "
+                "update_check": "Frissítések keresése indításkor és óránként: ",
+                "skip_unfinishable": "A határidőre nem teljesíthető kampányok kihagyása: ",
+                "auto_update": "Frissítések automatikus telepítése és újraindítás: "
             },
             "advanced": {
                 "name": "Haladó",
@@ -193,7 +200,12 @@
         },
         "update": {
             "available": "Új verzió érhető el: {version}",
-            "latest": "A legfrissebb verziót használod."
+            "latest": "A legfrissebb verziót használod.",
+            "downloading": "A(z) {version} letöltése… A bányászat a letöltés végéig folytatódik.",
+            "restarting": "A(z) {version} telepítése. A program menti az állapotát, majd automatikusan újraindul.",
+            "failed": "Az automatikus frissítés nem sikerült. A telepített verzió megmaradt; nézd meg a naplót, vagy töltsd le kézzel az új kiadást.",
+            "manual": "Ezt a telepítést kézzel kell frissíteni. Az automatikus telepítés csak a csomagolt kiadásoknál érhető el.",
+            "missing_package": "Ehhez a rendszerhez még nem érhető el a frissítőcsomag. A program később újra ellenőrzi."
         },
         "session": {
             "summary": "Munkamenet: {drops} átvett drop, {minutes} perc bányászva, {campaigns} befejezett kampány"
@@ -217,6 +229,9 @@
             "status_count": "{count} kampány ezen a héten. {selected} előre kijelölve a prioritási listád alapján.",
             "nothing_selected": "⚠ Nincs semmi kipipálva – előbb jelölj ki legalább egy kampányt.",
             "applied": "✅ Alkalmazva: {count} játék ({games}). Újratöltés…"
+        },
+        "logging": {
+            "session_file": "Munkamenet naplója: {path}"
         }
     }
 }

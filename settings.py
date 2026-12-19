@@ -19,6 +19,7 @@ class SettingsFile(TypedDict):
     priority: list[str]
     webhook_url: str
     update_check: bool
+    auto_update: bool
     autostart_tray: bool
     window_geometry: str
     skip_unfinishable: bool
@@ -36,9 +37,10 @@ default_settings: SettingsFile = {
     "dark_mode": False,
     "webhook_url": "",
     "update_check": True,
+    "auto_update": True,
     "window_geometry": "",
     "skip_unfinishable": False,
-    "autostart_tray": False,
+    "autostart_tray": True,
     "connection_quality": 1,
     "language": DEFAULT_LANG,
     "tray_notifications": True,
@@ -66,6 +68,7 @@ class Settings:
     priority: list[str]
     webhook_url: str
     update_check: bool
+    auto_update: bool
     autostart_tray: bool
     window_geometry: str
     skip_unfinishable: bool

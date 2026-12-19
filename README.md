@@ -2,8 +2,8 @@
 
 > [!NOTE]
 > **About this fork:** This is a fork of [DevilXD/TwitchDropsMiner](https://github.com/DevilXD/TwitchDropsMiner)
-> that exists to bridge gaps while upstream is broken — it carries the July 2026 watch-event fix
-> (upstream [#1099](https://github.com/DevilXD/TwitchDropsMiner/issues/1099)), a self-healing watch-transport
+> that exists to bridge gaps while upstream is broken — it includes the October 2026 upstream
+> playlist mining fix, an automatic updater for this fork, a self-healing watch-transport
 > watchdog, and several quality-of-life features (see [CHANGELOG.md](CHANGELOG.md)). Working builds are on the
 > [releases page](https://github.com/Nagyhoho1234/TwitchDropsMiner/releases).
 > **This fork is not a long-term maintained project.** All changes have been offered to the upstream
@@ -35,11 +35,92 @@ Every several seconds, the application pretends to watch a particular stream by 
 
 ### Usage:
 
-- Download and unzip [the latest release](https://github.com/DevilXD/TwitchDropsMiner/releases) - it's recommended to keep it in the folder it comes in.
+- Download and unzip [the latest release](https://github.com/Nagyhoho1234/TwitchDropsMiner/releases) - it's recommended to keep it in the folder it comes in.
 - Run it and login/connect the miner to your Twitch account by using the in-app login form.
 - After a successful login, the app should fetch a list of all available campaigns and games you can mine drops for - you can then select and add games of choice to the Priority List available on the Settings tab, and then press on the `Reload` button to start processing. It will fetch a list of all applicable streams it can watch, and start mining right away. You can also manually switch to a different channel as needed.
 - If you wish to keep the miner occupied with mining anything it can, beyond what you've selected via the Priority List, you can use the Priority Mode setting to specify the mining order for the rest of the games.
 - Make sure to link your Twitch account to game accounts on the [campaigns page](https://www.twitch.tv/drops/campaigns), to enable more games to be mined.
+
+### Long-running sessions and tray startup
+
+On Windows/Linux, normal GUI launches now start hidden in the system tray. Open the
+window using the tray icon's **Show** action. Use `--window` to show it immediately;
+`--tray` explicitly retains the default. Login prompts and errors notify a hidden
+tray client without opening its window. Headless mode and macOS's existing window
+startup remain unchanged.
+
+The miner revalidates cached Twitch tokens hourly, replaces failed cached playlist
+URLs, and reconnects its session after failed background work, a watch loop with no
+completed cycle for ten minutes, or inventory refresh with no completion for ninety
+minutes. After all watch transports fail to produce confirmed progress, it also
+reconnects instead of waiting indefinitely. Repeated automatic reconnect attempts
+are limited to one per fifteen minutes. Healthy and legitimately idle sessions are
+not restarted on a fixed daily schedule. A revoked/expired login can still require
+the user to authorize Twitch again.
+
+### Session logs and stalled-progress warnings
+
+Each launch writes to `logs/tdm_<startup-timestamp>_<pid>.log` beside the app's
+state files. Previous launches keep their own files. Each session rotates at 5 MiB
+and keeps up to five rotated files; use `--no-log` to disable file logging.
+The log records startup details, output messages, warnings, exceptions and shutdown.
+The current log path appears in Kimenet (Output).
+
+After the first unconfirmed minute, a fixed notice appears above the scrolling text
+in Kimenet. If progress remains unconfirmed for five minutes, one tray notification
+is requested (when tray notifications are enabled and supported), and a warning is
+written to Kimenet and the log. There are no recurring stall pop-ups. The fixed notice
+survives channel changes and automatic reconnects, and clears only when Twitch
+confirms increased drop progress. Recovery is recorded in Kimenet and the log without
+a recovery pop-up. A later stall can trigger a new warning after confirmed recovery.
+A short confirmation delay alone does not establish that mining has failed.
+
+The green ✔ below the drop progress bar remains visible between confirmation events.
+A playlist cycle without a new update no longer clears it. An unconfirmed minute
+changes the indicator to a warning; clearing the active drop clears the indicator.
+
+### Memory use and image caching
+
+Inventory artwork loads only while the Inventory tab is visible. Leaving that tab,
+minimizing to the tray, or minimizing to the taskbar releases its widgets and cached
+Tk thumbnails and cancels pending artwork loads. The This Week list also releases
+hidden rows while retaining checkbox choices. Reopening the relevant tab rebuilds
+the display from the current inventory; mining, session logs and Kimenet warnings
+continue while minimized.
+
+Decoded source images are closed after thumbnail creation. Newly cached artwork fits
+within **144 × 144 pixels**, with display thumbnails sized for their widgets.
+Previously cached full-resolution files are reduced when next read; this does not
+bulk-convert unused old files. Disk-cache expiry cleanup still happens at startup.
+
+These changes remove retained image data; no specific RAM reduction has been measured.
+
+### Automatic updates in this fork
+
+Starting with **v16-fork.9**, packaged clients check
+[Nagyhoho1234/TwitchDropsMiner releases](https://github.com/Nagyhoho1234/TwitchDropsMiner/releases)
+15 seconds after startup and every hour while open. A newer stable release is downloaded,
+checked against GitHub's SHA-256 digest, installed, and the miner restarts with its existing
+arguments, settings and Twitch login. Mining continues during the download. Both update
+checking and automatic installation can be disabled in Settings → General.
+
+Windows portable EXEs, macOS app bundles, and Linux PyInstaller/AppImage packages are
+supported. Linux packages are selected for x86_64 or aarch64. The macOS package must support
+the running app's architecture. Source checkouts receive notifications only. Keep the app
+in a writable folder; read-only mounts and managed system installations need manual updates.
+If a service manager owns the process (for example systemd with control-group termination),
+disable automatic installation and update through that manager.
+
+**Clients on v16-fork.8 or earlier need one manual upgrade** to gain automatic installation.
+Drafts and development prereleases are ignored. Publishing a stable release with a higher
+`v16-fork.N` tag deploys it to running updater-enabled clients within the next hourly check;
+a source push alone does not. See [the release instructions](DEVELOPMENT.md#release).
+
+The previous executable/app bundle is kept alongside the app with a `.previous` suffix.
+Installation or process-launch failures restore it and record `update-error.txt` beside
+the application (beside the `.app` bundle on macOS). A failed tag is not retried automatically;
+remove that file after resolving the problem to retry. This rollback covers replacement
+and launch errors, not crashes after the new application has started.
 
 ### Pictures:
 

@@ -88,6 +88,7 @@ class GUIWeekly(TypedDict):
 
 
 class GUITray(TypedDict):
+    attention: str
     notification_title: str
     new_campaign: str
     minimize: str
@@ -132,6 +133,11 @@ class GUIProgress(TypedDict):
     unverified: str
     transport: str
     eta: str
+    unconfirmed_notice: str
+    warning_title: str
+    warning: str
+    warning_persistent: str
+    recovered: str
 
 
 class GUIChannelHeadings(TypedDict):
@@ -197,6 +203,7 @@ class GUISettingsGeneral(TypedDict):
     webhook_test_sent: str
     webhook_test_failed: str
     update_check: str
+    auto_update: str
     skip_unfinishable: str
 
 
@@ -257,14 +264,24 @@ class GUIHelp(TypedDict):
 class GUIUpdate(TypedDict):
     available: str
     latest: str
+    downloading: str
+    restarting: str
+    failed: str
+    manual: str
+    missing_package: str
 
 
 class GUISession(TypedDict):
     summary: str
 
 
+class GUILogging(TypedDict):
+    session_file: str
+
+
 class GUIMessages(TypedDict):
     output: str
+    logging: GUILogging
     status: GUIStatus
     tabs: GUITabs
     tray: GUITray
@@ -328,6 +345,7 @@ default_translation: Translation = {
         "no_connection": "Cannot connect to Twitch, retrying in {seconds} seconds... ({url})",
     },
     "gui": {
+        "logging": {"session_file": "Session log: {path}"},
         "output": "Output",
         "status": {
             "name": "Status",
@@ -349,6 +367,7 @@ default_translation: Translation = {
             "help": "Help",
         },
         "tray": {
+            "attention": "The miner needs your attention. Open the window from the tray icon.",
             "notification_title": "Mined Drop",
             "new_campaign": "New Campaign",
             "minimize": "Minimize to Tray",
@@ -390,6 +409,11 @@ default_translation: Translation = {
             "unverified": "Not confirmed for {minutes} min ⚠",
             "transport": "Watch method: {transport}",
             "eta": "done ≈ {time}",
+            "unconfirmed_notice": "Twitch has not confirmed drop progress for {minutes} min (method: {transport}). Waiting for confirmation.",
+            "warning_title": "Mining progress not confirmed",
+            "warning": "⚠ Twitch has not confirmed drop progress for {minutes} minutes (method: {transport}). Mining may not be earning drops.",
+            "warning_persistent": "⚠ Twitch has not confirmed drop progress. Mining may not be earning drops. Waiting for confirmed recovery.",
+            "recovered": "Twitch confirmed drop progress again (method: {transport}).",
         },
         "channels": {
             "name": "Channels",
@@ -446,7 +470,8 @@ default_translation: Translation = {
                 "webhook_test": "Test",
                 "webhook_test_sent": "Test message sent.",
                 "webhook_test_failed": "Sending the test message failed.",
-                "update_check": "Check for updates on startup: ",
+                "update_check": "Check for updates on startup and hourly: ",
+                "auto_update": "Automatically install updates and restart: ",
                 "skip_unfinishable": "Skip campaigns that can't be finished in time: ",
             },
             "advanced": {
@@ -525,6 +550,11 @@ default_translation: Translation = {
         "update": {
             "available": "New version available: {version}",
             "latest": "You're running the latest version.",
+            "downloading": "Downloading {version}… Mining will continue until the download is ready.",
+            "restarting": "Installing {version}. The miner will save its state and restart automatically.",
+            "failed": "Automatic update failed. The installed version was kept; see the log or download the release manually.",
+            "manual": "This installation requires a manual update. Automatic installation supports packaged releases only.",
+            "missing_package": "The matching release package is not available yet. The miner will check again later.",
         },
         "session": {
             "summary": (
