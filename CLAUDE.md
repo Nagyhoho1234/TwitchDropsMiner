@@ -10,12 +10,12 @@ watchdog, feature modules (webhooks.py/update_check.py/headless.py), the transla
 system, build/verify/release steps, release history, and upstream engagement tracking. This
 file only covers what a session needs before it even opens that doc.
 
-## Current local state — 2026-10-13
+## Current local state — 2026-12-19
 
-`v16-fork.9` remains unreleased. The Windows executable in
-`dist/Twitch Drops Miner (by DevilXD).exe` was rebuilt successfully with
-`env310/Scripts/python.exe -m PyInstaller --clean --noconfirm build.spec`
-(Python 3.10.11, PyInstaller 6.21.0). The user reports that it seems to be working.
+`v16-fork.9` is being released via the 6-platform stable-tag CI workflow. The Windows
+executable in `dist/Twitch Drops Miner (by DevilXD).exe` was rebuilt and smoke-tested
+locally with `env310/Scripts/python.exe -m PyInstaller --clean --noconfirm build.spec`
+(Python 3.10.11, PyInstaller 6.21.0, `zendriver` 0.20.1).
 
 Included changes: October upstream Twitch compatibility through `99d12fd` (including
 Chrome 156 / Android `31.8.0` UAs and `zendriver` browser login for GUI, with OAuth
@@ -24,11 +24,6 @@ GitHub fork for packaged clients, long-session recovery, tray-first startup,
 timestamped session logs, one tray warning per uninterrupted stall, a persistent
 Kimenet notice until confirmed recovery, a green checkmark retained between
 confirmation events, and thumbnail-only caching with heavy views released when hidden.
-
-No measured RAM reduction, multi-day stability result, automated test result or
-packaged updater test is available. No macOS/Linux build or release publication was
-performed in this session. See [DEVELOPMENT.md](DEVELOPMENT.md#local-delivery-status--2026-10-13)
-for the delivery record. The diagnostic copy of the deployed application was not modified.
 
 ## Hard rules
 

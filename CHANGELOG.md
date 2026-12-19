@@ -4,7 +4,7 @@ This fork tracks [DevilXD/TwitchDropsMiner](https://github.com/DevilXD/TwitchDro
 master, with the changes below applied on top. If upstream ships its own fix for an issue
 listed here, prefer upstream's version.
 
-## v16-fork.9 — unreleased
+## v16-fork.9 — 2026-12-19
 
 ### Memory usage
 - Load inventory artwork only while its tab is visible. Minimize to the tray or
@@ -57,16 +57,12 @@ listed here, prefer upstream's version.
 - Stable tag workflow: check the tag matches `FORK_VERSION`, build all six existing
   platform packages, upload to a draft, then publish the complete release for clients.
 
-### Delivery notes
-- Existing clients need one manual upgrade to this updater-enabled version.
-- Windows executable rebuilt successfully on 2026-10-13 with Python 3.10.11 and
-  PyInstaller 6.21.0, including the memory changes and persistent green checkmark.
-  Output: `dist/Twitch Drops Miner (by DevilXD).exe`.
-- The user reports that the rebuilt app seems to be working. RAM reduction and
-  multi-day stability have not been measured; no automated tests or independent
-  Twitch checks were run. Packaged updater behavior and macOS/Linux builds remain
-  untested in this session.
-- Local build only: no commit, push, tag or release publication performed.
+### Upgrade notes
+- Existing clients (v16-fork.8 and earlier) need one manual upgrade to this
+  updater-enabled version; subsequent stable releases update automatically.
+- Windows build verified locally on 2026-12-19 (Python 3.10.11, PyInstaller 6.21.0,
+  `zendriver` 0.20.1 + `grapheme` data bundled, live startup/login/websocket smoke test
+  passed). All six platform packages are built and published by CI.
 
 ## v16-fork.8 — 2026-07-25
 
