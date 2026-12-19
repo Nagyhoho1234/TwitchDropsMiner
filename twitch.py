@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import json
 import asyncio
 import logging
@@ -38,6 +39,7 @@ from utils import (
     timestamp,
     create_nonce,
     task_wrapper,
+    first_to_complete,
     RateLimiter,
     AwaitableValue,
     ExponentialBackoff,
@@ -134,6 +136,67 @@ class _AuthState:
         )
         self._logged_in.clear()
         self._twitch.gui.help._invalidate_button.config(state="disabled")
+
+    async def _browser_login(self) -> str:
+        import zendriver
+
+        gui_print = self._twitch.gui.print
+        login_form: LoginForm = self._twitch.gui.login
+        client_info: ClientInfo = self._twitch._client_type
+        coro_unless_closed = self._twitch.gui.coro_unless_closed
+
+        if client_info.CLIENT_ID != ClientType.ANDROID_APP.CLIENT_ID:
+            # NOTE: The ANDROID_APP client uses "https://www.twitch.tv/" exactly
+            # as the redirect URL (including the trailing slash).
+            # Other clients may use different redirect URLs instead,
+            # but this would have to be tested first. This below is a reminder to do that first.
+            raise RuntimeError("Browser login has only been tested for the ANDROID_APP client")
+
+        login_form.update(_("gui", "login", "required"), None)
+        while True:
+            gui_print(_("login", "browser", "startup"))
+            browser: zendriver.Browser | None = None
+            try:
+                browser = await zendriver.start()
+                await browser.get(
+                    f"https://www.twitch.tv/login?client_id={client_info.CLIENT_ID}&"
+                    f"redirect_params=client_id%3D{client_info.CLIENT_ID}%26"
+                    "redirect_uri%3Dhttps%253A%252F%252Fwww.twitch.tv%252F%26response_type%3Dtoken"
+                )
+
+                # wait for the user to navigate away from the URL, indicating successful login;
+                # alternatively, they can press on the login button again
+                async def url_waiter(browser=browser):
+                    while (
+                        await browser.test_connection()
+                        and browser.main_tab is not None
+                        and not str(browser.main_tab.url).startswith(
+                            "https://www.twitch.tv/#access_token="
+                        )
+                    ):
+                        await asyncio.sleep(0.5)
+
+                gui_print(_("login", "browser", "login_to_complete"))
+                await first_to_complete([
+                    url_waiter(),
+                    coro_unless_closed(login_form.wait_for_login_press()),
+                ])
+
+                # check if the browser window is still open
+                if await browser.test_connection() and browser.main_tab is not None:
+                    match = re.search(r'#access_token=(\w+)', str(browser.main_tab.url), re.I)
+                    if match is not None:
+                        return match.group(1)
+                    gui_print(_("login", "browser", "no_token"))
+                else:
+                    gui_print(_("login", "browser", "closed_window"))
+            except FileNotFoundError:
+                gui_print(_("login", "browser", "not_found"))
+            finally:
+                if browser is not None:
+                    await browser.stop()
+                    browser = None
+            await coro_unless_closed(login_form.wait_for_login_press())
 
     async def _oauth_login(self) -> str:
         login_form: LoginForm = self._twitch.gui.login
@@ -379,13 +442,13 @@ class _AuthState:
             await self._validate()
 
     async def _validate(self):
+        client_info: ClientInfo = self._twitch._client_type
         validation_due = monotonic() - self._validated_at >= 60 * 60
         if not hasattr(self, "session_id"):
             self.session_id = create_nonce(CHARS_HEX_LOWER, 16)
         if validation_due or not self._hasattrs("device_id", "access_token", "user_id"):
             session = await self._twitch.get_session()
             jar = cast(aiohttp.CookieJar, session.cookie_jar)
-            client_info: ClientInfo = self._twitch._client_type
         if not self._hasattrs("device_id"):
             async with self._twitch.request(
                 "GET", client_info.CLIENT_URL, headers=self.headers()
@@ -408,7 +471,10 @@ class _AuthState:
                 for invalid_token_attempt in range(2):
                     cookie = jar.filter_cookies(client_info.CLIENT_URL)
                     if "auth-token" not in cookie:
-                        self.access_token = await self._oauth_login()
+                        if self._twitch.settings.headless:
+                            self.access_token = await self._oauth_login()
+                        else:
+                            self.access_token = await self._browser_login()
                         cookie["auth-token"] = self.access_token
                     elif not hasattr(self, "access_token"):
                         logger.info("Restoring session from cookie")

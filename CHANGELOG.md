@@ -33,10 +33,13 @@ listed here, prefer upstream's version.
 - Windows/Linux now start in the tray by default; use the tray Show action or
   `--window` to open the window. Login/error attention requests no longer force a
   hidden tray window open. Autostart retains an explicit tray/window choice.
-- Port upstream changes through `f693b0c` (2026-10-09): watch every HTTPS media segment
+- Port upstream changes through `99d12fd` (2026-10-28): watch every HTTPS media segment
   in the playlist with HEAD requests, use the 20-second playlist cadence, update Inventory
-  and Campaigns persisted-query hashes and browser user agents, retry transient
-  `request cancelled` GraphQL errors, and restart progress timers on zero-delta reports.
+  and Campaigns persisted-query hashes, update browser user agents (Chrome 156) and
+  Android app version (`31.8.0`), retry transient `request cancelled` GraphQL errors,
+  restart progress timers on zero-delta reports, and switch GUI login to `zendriver`
+  browser implicit-grant flow with a friendly missing-browser error (keeping OAuth
+  device-code login for `--headless` mode).
 - Keep the fork's bounded transport fallback, using elapsed minutes for its watchdog
   and the original minute cadence for Spade/GQL. Duplicate progress reports no longer
   count as confirmed mining. Check server progress at least once per minute even when

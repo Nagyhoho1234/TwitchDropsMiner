@@ -17,7 +17,9 @@ file only covers what a session needs before it even opens that doc.
 `env310/Scripts/python.exe -m PyInstaller --clean --noconfirm build.spec`
 (Python 3.10.11, PyInstaller 6.21.0). The user reports that it seems to be working.
 
-Included changes: October upstream Twitch compatibility, updates from the personal
+Included changes: October upstream Twitch compatibility through `99d12fd` (including
+Chrome 156 / Android `31.8.0` UAs and `zendriver` browser login for GUI, with OAuth
+device-code fallback retained for `--headless`), updates from the personal
 GitHub fork for packaged clients, long-session recovery, tray-first startup,
 timestamped session logs, one tray warning per uninterrupted stall, a persistent
 Kimenet notice until confirmed recovery, a green checkmark retained between
