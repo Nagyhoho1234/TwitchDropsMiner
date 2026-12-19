@@ -12,14 +12,15 @@ file only covers what a session needs before it even opens that doc.
 
 ## Current local state — 2026-12-19
 
-`v16-fork.9` is being released via the 6-platform stable-tag CI workflow. The Windows
-executable in `dist/Twitch Drops Miner (by DevilXD).exe` was rebuilt and smoke-tested
-locally with `env310/Scripts/python.exe -m PyInstaller --clean --noconfirm build.spec`
+`v16-fork.9` is published as the latest stable release on GitHub (`3665a9f`, tag
+`v16-fork.9`, CI run `50449243922`) with all six platform packages built and attached.
+The local Windows executable in `dist/Twitch Drops Miner (by DevilXD).exe` was rebuilt
+and smoke-tested with `env310/Scripts/python.exe -m PyInstaller --clean --noconfirm build.spec`
 (Python 3.10.11, PyInstaller 6.21.0, `zendriver` 0.20.1).
 
 Included changes: October upstream Twitch compatibility through `99d12fd` (including
 Chrome 156 / Android `31.8.0` UAs and `zendriver` browser login for GUI, with OAuth
-device-code fallback retained for `--headless`), updates from the personal
+device-code fallback retained for `--headless`), automatic updates from the personal
 GitHub fork for packaged clients, long-session recovery, tray-first startup,
 timestamped session logs, one tray warning per uninterrupted stall, a persistent
 Kimenet notice until confirmed recovery, a green checkmark retained between
@@ -73,6 +74,7 @@ refresh the rolling `dev-build` prerelease. Stable version tags use a separate j
 that waits for all six packages, uploads them to a draft, then publishes it for
 updater-enabled clients. The embedded `FORK_VERSION` must match the tag.
 
-Historical observation (2026-07-25): push-triggered runs had not fired across the first
-eight fork releases; a manual Build run succeeded. The new stable-tag workflow and
-automatic trigger behavior were not exercised during the 2026-10-13 local rebuilds.
+Observation (2026-12-19): push-triggered runs still do not fire automatically on this
+fork; triggering `gh workflow run Build --ref <tag> --repo Nagyhoho1234/TwitchDropsMiner`
+on a pre-created draft release (with filled changelog notes) cleanly runs all six builds
+and publishes the complete stable release.

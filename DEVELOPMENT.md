@@ -197,22 +197,16 @@ Added fields (in `SettingsFile`, `default_settings`, and the `Settings` annotati
 
 ## 7. Build, verify, release
 
-### Local delivery status — 2026-10-13
+### Delivery status — 2026-12-19
 
-The Windows single-file, windowed executable was rebuilt successfully from the final
-source using the existing python.org Python 3.10.11 environment and PyInstaller 6.21.0:
+`v16-fork.9` (commit `3665a9f`) was released on 2026-12-19 with all six platform packages
+built by GitHub Actions (run `50449243922`, triggered via `workflow_dispatch` on tag
+`v16-fork.9` against a pre-created draft release with full changelog notes).
 
-`env310/Scripts/python.exe -m PyInstaller --clean --noconfirm build.spec`
-
-Output: `dist/Twitch Drops Miner (by DevilXD).exe`, packaged as `v16-fork.9`.
-The final rebuild includes both the persistent green checkmark and memory changes.
-The user subsequently reported that it seems to be working.
-
-This is a local build, not a published release. No commit, push, tag or GitHub release
-was made during this work. No automated test suite, independent live Twitch check,
-RAM profile, 5–7 day soak run, or packaged updater exercise was performed. macOS and
-Linux builds were not run locally. The copied deployed application used for diagnosis
-was left unchanged.
+The Windows single-file, windowed executable was also rebuilt and smoke-tested locally
+with `env310/Scripts/python.exe -m PyInstaller --clean --noconfirm build.spec`
+(Python 3.10.11, PyInstaller 6.21.0, `zendriver` 0.20.1 + `grapheme` data bundled).
+Live startup, cookie login validation, WebSocket connection, and clean shutdown passed.
 
 
 ### Build (Windows)
@@ -305,7 +299,7 @@ then publish. Never package cookies, settings or local cache into a release.
 | v16-fork.6 | Bounded transport rotation (detectability hardening) |
 | v16-fork.7 | `GameDirectory` GQL persisted-query hash update (matches upstream `7f09d3a`) |
 | v16-fork.8 | Wayland/Linux UI-freeze fix (cherry-picked `3aec843`, validated on WSL2/WSLg); native Polish/Chinese `invalidate`-button translations |
-| v16-fork.9 (unreleased) | October Twitch fixes, automatic updates, session recovery, tray startup, timestamped logs, persistent progress warnings/checkmark and reduced image retention; Windows rebuilt 2026-10-13, user reports working |
+| v16-fork.9 | Auto-updater, memory savings, long-session recovery, tray startup, timestamped logs, persistent progress warnings/checkmark, and upstream sync through `99d12fd` (playlist HEAD watch, Chrome 156 / Android 31.8.0 UAs, `zendriver` GUI browser login with `--headless` OAuth fallback); published 2026-12-19 with all 6 platform packages |
 
 ## 10. Upstream engagement (relationship: track master, prefer upstream fixes, MIT)
 
@@ -313,10 +307,10 @@ then publish. Never package cookies, settings or local cache into a release.
 - **Issue [#1099](https://github.com/DevilXD/TwitchDropsMiner/issues/1099)** — watchdog design offered + detectability Q answered. DevilXD shipped his own independent Spade fix (`4148c71`, same day as our PR); issue still open upstream as of 2026-07-21 pending his confirmation.
 - **Issue [#1081](https://github.com/DevilXD/TwitchDropsMiner/issues/1081)** — Python 3.14-on-Windows verification reported; no reply yet.
 - **PR [#1102](https://github.com/DevilXD/TwitchDropsMiner/pull/1102)** — our Spade fix; **closed unmerged** — DevilXD had already written his own equivalent fix (`4148c71`) before seeing ours.
-- Upstream compatibility changes through `f693b0ca41301ac2282f3978713479efebe0490e`
-  (2026-10-09) are ported in the fork.9 working tree. This is a source port, not a merge
-  of upstream commit history. The local Windows rebuild is user-reported working
-  (2026-10-13); no independent live Twitch verification or multi-day soak was run.
+- Upstream compatibility changes through `99d12fd2d815d7737258ed57405c63c0686bd3e1`
+  (2026-10-28) are ported in `v16-fork.9` (source port, not a merge of upstream commit
+  history), with `--headless` retaining OAuth device-code login alongside GUI `zendriver`
+  browser login.
 
 When upstream ships an official fix, `git pull` and prefer DevilXD's version; the fork features
 are decoupled subscribers, so each can be re-offered as a focused PR on request.
